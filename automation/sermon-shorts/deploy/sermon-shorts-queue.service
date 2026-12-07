@@ -1,0 +1,26 @@
+[Unit]
+Description=One bounded private admin sermon shorts render
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /usr/local/lib/sermon-shorts-review/queue_entry.py
+EnvironmentFile=-/etc/sermon-shorts/ai.env
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/ubuntu/sermon-shorts-private/jobs /home/xn--9d0b27ilqohhkr7l/shorts-queue
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER
+CPUQuota=25%
+MemoryMax=128M
+TasksMax=8
+TimeoutStartSec=11000

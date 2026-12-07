@@ -1,0 +1,12 @@
+[Unit]
+Description=Poll private sermon shorts Telegram review approvals
+
+[Timer]
+OnBootSec=40s
+OnUnitInactiveSec=15s
+AccuracySec=3s
+Persistent=true
+Unit=sermon-shorts-telegram-review.service
+
+[Install]
+WantedBy=timers.target

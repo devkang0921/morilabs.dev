@@ -1,0 +1,11 @@
+[Unit]
+Description=Check private shorts handoff and expiry every minute
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=60s
+AccuracySec=1s
+Unit=sermon-shorts-review.service
+
+[Install]
+WantedBy=timers.target

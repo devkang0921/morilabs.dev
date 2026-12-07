@@ -1,0 +1,22 @@
+[Unit]
+Description=Finite sermon shorts Telegram private review observer
+After=network-online.target
+ConditionPathExists=/etc/sermon-shorts/automation.env
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=-/etc/sermon-shorts/ai.env
+EnvironmentFile=/etc/sermon-shorts/automation.env
+ExecStart=/usr/bin/python3 -I /usr/local/lib/sermon-shorts-review/telegram_review_entry.py
+TimeoutStartSec=240
+UMask=0077
+Nice=10
+CPUQuota=50%
+MemoryMax=384M
+TasksMax=32
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/xn--9d0b27ilqohhkr7l/shorts-automation /home/xn--9d0b27ilqohhkr7l/shorts-queue /home/ubuntu/sermon-shorts-private/jobs

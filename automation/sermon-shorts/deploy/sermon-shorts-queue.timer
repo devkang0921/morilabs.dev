@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the private admin render queue every minute
+
+[Timer]
+OnBootSec=20s
+OnUnitInactiveSec=60s
+AccuracySec=1s
+Unit=sermon-shorts-queue.service
+
+[Install]
+WantedBy=timers.target

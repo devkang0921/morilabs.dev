@@ -6,3 +6,23 @@ build/
 !.env.example
 .DS_Store
 .wrangler/
+
+# Generated automation packages and local verification artifacts.
+automation/church-admin/dist-*/
+automation/church-admin/inspection/
+automation/**/__pycache__/
+automation/**/*.pyc
+automation/**/*.log
+automation/**/media-staging/
+
+# Downloaded shorts media must never be committed (including build copies).
+automation/**/*.jpg
+automation/**/*.jpeg
+automation/**/*.png
+automation/**/*.webp
+automation/**/*.mp3
+automation/**/*.wav
+automation/**/*.m4a
+automation/**/*.ogg
+automation/**/*.flac
+automation/**/*.mp4

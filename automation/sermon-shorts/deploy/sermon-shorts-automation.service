@@ -1,0 +1,37 @@
+[Unit]
+Description=Disabled-by-default serial sermon Shorts automation tick
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/home/xn--9d0b27ilqohhkr7l/shorts-automation/config.json
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+EnvironmentFile=-/etc/sermon-shorts/ai.env
+EnvironmentFile=-/etc/sermon-shorts/automation.env
+ExecStart=/usr/bin/python3 -I /usr/local/lib/sermon-shorts-review/automation_entry.py
+TimeoutStartSec=4h
+CPUQuota=200%
+MemoryMax=3G
+TasksMax=128
+Nice=15
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/ubuntu/sermon-shorts-private/jobs
+ReadWritePaths=/home/xn--9d0b27ilqohhkr7l/shorts-automation
+ReadWritePaths=/home/xn--9d0b27ilqohhkr7l/shorts-queue
+ReadWritePaths=/home/xn--9d0b27ilqohhkr7l/shorts-review
+ReadWritePaths=/etc/sermon-shorts
+ReadWritePaths=/home/xn--9d0b27ilqohhkr7l/youtube-oauth
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Network is REQUIRED: public discovery, Telegram, OAuth and private YouTube upload.
+# Do NOT copy the manual queue's IPAddressDeny=any / AF_UNIX-only sandbox.
+# Existing run_pipeline starts bounded ubuntu renderer units via systemd's AF_UNIX socket.
+
+[Install]
+WantedBy=multi-user.target

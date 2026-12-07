@@ -1,0 +1,629 @@
+<div class="tab-pane fade" id="shorts" role="tabpanel" aria-labelledby="shorts-tab">
+    <style>
+        .shorts-slide-switches { display:flex; flex-wrap:wrap; gap:16px 32px; margin:24px 0 8px; }
+        #shorts-create .shorts-slide-switches input[role=switch] { appearance:none; width:44px; height:26px; flex:0 0 44px; border-radius:20px; background:#a4b0c0; position:relative; cursor:pointer; transition:background .2s; }
+        #shorts-create .shorts-slide-switches input[role=switch]::before { content:''; position:absolute; width:20px; height:20px; left:3px; top:3px; border-radius:50%; background:white; transition:transform .2s; }
+        #shorts-create .shorts-slide-switches input[role=switch]:checked { background:var(--accent); }
+        #shorts-create .shorts-slide-switches input[role=switch]:checked::before { transform:translateX(18px); }
+        #shorts-body-open { width:100%; margin-top:8px; }
+
+        #shorts { --ink:#203147; --muted:#64748b; --accent:#246bdb; color:var(--ink); }
+        #shorts [hidden] { display:none !important; }
+        #shorts *, #shorts *::before, #shorts *::after { box-sizing:border-box; }
+        #shorts-create .shorts-intro-toggle { display:flex; align-items:center; gap:10px; }
+        #shorts-create input[type=checkbox] { width:20px; height:20px; flex:0 0 20px; margin:0; accent-color:var(--accent); }
+        .shorts-subtabs { display:flex; gap:8px; border-bottom:1px solid #dce4ef; margin-bottom:24px; }
+        .shorts-subtabs button { padding:14px 22px; border:0; border-bottom:3px solid transparent; border-radius:0; box-shadow:none; background:transparent; color:var(--muted); font:inherit; cursor:pointer; }
+        .shorts-subtabs button[aria-selected="true"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:700; }
+        .shorts-shell { background:#fff; border:1px solid #e2e8f0; border-radius:22px; padding:clamp(20px,4vw,40px); box-shadow:0 8px 32px #20314708; }
+        .shorts-eyebrow { color:var(--accent); font-size:12px; font-weight:800; letter-spacing:.14em; }
+        .shorts-hero { display:flex; justify-content:space-between; gap:20px; align-items:start; margin-bottom:24px; }
+        .shorts-hero h3 { font-weight:800; letter-spacing:-.04em; margin:8px 0; }
+        .shorts-muted { color:var(--muted); font-size:14px; line-height:1.7; }
+        .shorts-steps { list-style:none; padding:0; display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:24px 0 32px; }
+        .shorts-steps li { border-top:3px solid #e5ebf3; padding:12px 4px; color:var(--muted); font-size:14px; }
+        .shorts-steps li[aria-current="step"] { border-color:var(--accent); color:var(--accent); font-weight:800; }
+        .shorts-steps span { display:block; font-size:11px; margin-bottom:5px; letter-spacing:.08em; }
+        #shorts-create label { display:block; font-size:14px; font-weight:600; margin-bottom:18px; }
+        #shorts-create input:not([type=radio]):not([type=checkbox]), #shorts-create select, #shorts-create textarea { display:block; width:100%; margin-top:8px; padding:12px; border:1px solid #cdd8e5; border-radius:9px; background:#fff; color:var(--ink); font:inherit; }
+        #shorts button:focus-visible, #shorts input:focus-visible, #shorts textarea:focus-visible, #shorts select:focus-visible { outline:3px solid #8db6f5; outline-offset:3px; }
+        .shorts-topbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 20px; margin-bottom:20px; }
+        .shorts-topbar .shorts-step-actions { margin:0 0 0 auto; }
+        .shorts-step-actions[hidden] { display:none; }
+        .shorts-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; margin-top:28px; }
+        .shorts-button { border:1px solid #cfdae8; border-radius:9px; background:white; color:var(--ink); padding:11px 18px; font:inherit; font-weight:600; cursor:pointer; }
+        .shorts-button.primary { color:white; background:var(--accent); border-color:var(--accent); }
+        .shorts-button:disabled { opacity:.5; cursor:wait; }
+        .shorts-preparation { padding:16px; margin:16px 0; border:1px solid #cddff9; border-radius:12px; background:#f3f7fe; }
+        #shorts-preparation-status { margin:0 0 6px; font-weight:700; }
+        .shorts-analysis-history-wrap { margin:18px 0; }
+        #shorts-analysis-history-label { margin:0 0 10px; font-size:14px; font-weight:700; }
+        #shorts-analysis-history { display:flex; flex-wrap:wrap; gap:8px; }
+        #shorts-analysis-history .shorts-button { min-width:88px; padding:10px 16px; }
+        .shorts-editor { display:grid; grid-template-columns:minmax(0,1fr) minmax(340px,440px); gap:24px; align-items:start; }
+        .shorts-editor > div { min-width:0; }
+        .shorts-preview { background:#f5f7fb; border:1px solid #e2e8f0; border-radius:16px; padding:20px; text-align:center; }
+        #shorts-common-settings .shorts-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px 24px; text-align:left; }
+        #shorts-common-settings .shorts-grid > label { min-width:0; margin-bottom:0; }
+        #shorts-ending-photos { margin-left:16px; }
+        .shorts-card-preview-column { display:flex; flex-direction:column; align-items:center; gap:12px; min-width:0; }
+        #shorts-card-photos { margin:0; width:100%; }
+        @media(max-width:480px) { #shorts-common-settings .shorts-grid { gap:16px 12px; } #shorts-ending-photos { margin-top:8px; max-width:100%; } }
+        .shorts-preview-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+        .shorts-preview-pair .shorts-muted { margin:0 0 10px; font-weight:600; }
+        #shorts-slide-preview, #shorts-intro-preview { display:block; width:100%; max-width:200px; height:auto; margin:0 auto; border-radius:10px; background:#172235; }
+        .shorts-ending-preview { display:block; width:160px; max-width:100%; height:auto; margin:12px auto; border-radius:10px; background:#172235; }
+        .shorts-slide:focus-within { border-color:#8db6f5; box-shadow:0 0 0 3px #246bdb0a; }
+        #shorts-create .shorts-slide textarea { min-height:160px; line-height:1.8; resize:vertical; }
+        #shorts-add-slide { width:100%; border-style:dashed; }
+        .shorts-preview > .shorts-muted:last-child { margin-bottom:0; font-size:12px; }
+        @media(min-width:761px) and (max-width:1050px) { .shorts-editor { grid-template-columns:minmax(0,1fr) 340px; gap:16px; } }
+        @media(max-width:760px) { .shorts-preview-pair { max-width:400px; margin:auto; } }
+        #shorts-photo-dialog { border:0; border-radius:18px; width:min(960px,94vw); max-height:85vh; padding:24px; color:var(--ink); box-sizing:border-box; overflow:hidden; }
+        #shorts-photo-dialog[open] { display:flex; flex-direction:column; }
+        #shorts-photo-dialog > .shorts-photo-header { flex-shrink:0; }
+        #shorts-photo-grid { min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:4px; }
+        #shorts-photo-dialog::backdrop { background:#10203599; }
+        .shorts-photo-header { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:20px; }
+        .shorts-photo-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:12px; }
+        .shorts-photo-grid button { padding:6px; border:2px solid #e2e8f0; border-radius:10px; background:#fff; color:var(--ink); cursor:pointer; }
+        .shorts-photo-grid button[aria-pressed="true"] { border-color:var(--accent); background:#edf4ff; }
+        .shorts-photo-grid img { display:block; width:100%; aspect-ratio:3/4; object-fit:cover; border-radius:6px; margin-bottom:6px; }
+        .shorts-preview .shorts-actions { justify-content:center; gap:6px; }
+        .shorts-preview .shorts-actions button { padding:8px 9px; font-size:13px; }
+        #shorts-create .shorts-remember-photo { display:flex; align-items:center; gap:8px; margin:16px 0; text-align:left; }
+        .shorts-slide { border:1px solid #e2e8f0; border-radius:12px; padding:16px; margin-bottom:12px; }
+        .shorts-slide-tools { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+        .shorts-slide-tools button { padding:6px 10px; font-size:12px; }
+        .shorts-notice { padding:14px 18px; border-radius:10px; background:#f0f5fc; font-size:14px; line-height:1.7; margin:16px 0; }
+        .shorts-candidates { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+        .shorts-candidate { border:2px solid #e0e7f0; border-radius:14px; padding:12px; background:#fff; }
+        .shorts-candidate.selected { border-color:var(--accent); background:#f5f9ff; }
+        .shorts-review-caption { box-sizing:content-box; min-height:4.5em; padding:0 12px; background:#000; color:#fff; white-space:pre; text-align:center; font-size:17px; line-height:1.5; border-radius:0 0 8px 8px; }
+        .shorts-review-caption:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+        #shorts .shorts-candidate-frame { position:relative; width:100%; aspect-ratio:9/16; background:#000; border-radius:8px; overflow:hidden; }
+        #shorts .shorts-candidate-frame video { display:block; width:100%; height:100%; max-height:none; aspect-ratio:9/16; object-fit:contain; background:#000; }
+        #shorts .shorts-candidate-title, #shorts .shorts-candidate-frame .shorts-review-caption { position:absolute; transform:translateY(-50%); color:#fff; text-align:center; white-space:pre-line; font-weight:400; line-height:1.3; pointer-events:none; background:transparent; padding:0; min-height:0; border-radius:0; }
+        #shorts .shorts-candidate-title { top:16.979167%; left:7.407407%; width:85.185186%; }
+        #shorts .shorts-candidate-frame .shorts-review-caption { top:83.020833%; left:5%; width:90%; }
+        #shorts .shorts-caption-media .shorts-candidate-frame { max-width:min(100%,30.9375vh); margin:auto; }
+        #shorts .shorts-body-font-controls { display:flex; flex-wrap:wrap; gap:12px; padding:10px; margin:0 0 12px; border:1px solid #dce4ef; border-radius:8px; }
+        #shorts .shorts-body-font-controls label { flex:1; min-width:130px; font-size:13px; }
+        #shorts .shorts-body-font-controls input { width:100%; }
+        @media(max-width:700px) { #shorts .shorts-caption-media .shorts-candidate-frame { max-width:14.0625dvh; } }
+
+        .shorts-caption-editor { margin:12px 0; }
+        .shorts-caption-dialog { box-sizing:border-box; width:min(1080px,96vw); height:92vh; height:min(900px,92dvh); max-height:92dvh; border:0; border-radius:18px; padding:24px; color:var(--ink); }
+        .shorts-caption-dialog::backdrop { background:#10203599; }
+        .shorts-caption-dialog[open] { display:flex; flex-direction:column; gap:16px; overflow:hidden; }
+        .shorts-caption-dialog h3 { margin:0; flex-shrink:0; }
+        .shorts-caption-layout { display:grid; grid-template-columns:minmax(240px,320px) minmax(0,1fr); gap:24px; min-height:0; flex:1 1 0; overflow:hidden; }
+        .shorts-caption-media { min-width:0; }
+        #shorts .shorts-caption-media video { display:block; width:100%; max-height:55vh; object-fit:contain; }
+        .shorts-caption-controls { min-width:0; min-height:0; display:flex; flex-direction:column; }
+        .shorts-caption-dialog .shorts-caption-rows { height:auto; max-height:none; min-height:0; flex:1 1 0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; scrollbar-gutter:stable; }
+        .shorts-caption-dialog .shorts-caption-footer,
+        .shorts-caption-dialog .shorts-caption-status { flex-shrink:0; }
+        .shorts-caption-footer { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:0; }
+        .shorts-caption-footer .shorts-caption-save { margin-inline-start:auto; }
+        .shorts-caption-status { margin:0; }
+        @media(max-width:700px) {
+            .shorts-caption-dialog { padding:16px; gap:10px; }
+            .shorts-caption-layout { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); gap:12px; }
+            .shorts-caption-media { width:min(100%,280px); margin:0 auto; }
+            #shorts .shorts-caption-media video { max-height:25vh; max-height:25dvh; }
+        }
+        .shorts-caption-rows { max-height:360px; overflow:auto; }
+        .shorts-caption-row { padding:10px 4px; border-bottom:1px solid #dbe3ee; }
+        .shorts-caption-row.active { background:#e8f2ff; border-left:3px solid var(--accent); }
+        .shorts-caption-times { display:flex; flex-wrap:wrap; gap:8px; align-items:end; }
+        .shorts-caption-times label { flex:1; min-width:75px; }
+        .shorts-caption-times input { width:100%; margin-bottom:0; }
+        .shorts-caption-times label { margin-bottom:0; }
+        .shorts-caption-times .shorts-button { align-self:flex-end; margin:0 0 2px; min-height:40px; }
+        .shorts-caption-dialog .shorts-caption-seek,
+        .shorts-caption-dialog .shorts-caption-save { background:#2563eb; border-color:#2563eb; color:#fff; }
+        .shorts-caption-dialog .shorts-caption-add { background:#ecfdf5; border-color:#a7f3d0; color:#047857; }
+        .shorts-caption-dialog .shorts-caption-delete,
+        .shorts-caption-dialog .shorts-caption-cancel { background:#fff1f2; border-color:#fecdd3; color:#be123c; }
+        .shorts-caption-dialog .shorts-button::before { margin-right:7px; font-weight:700; }
+        .shorts-caption-seek::before { content:'▶'; }
+        .shorts-caption-delete::before { content:'×'; }
+        .shorts-caption-add::before { content:'＋'; }
+        .shorts-caption-save::before { content:'✓'; }
+        .shorts-caption-cancel::before { content:'↶'; }
+        .shorts-caption-dialog .shorts-button:hover { filter:brightness(.94); }
+        .shorts-caption-row textarea { width:100%; min-height:76px; margin-top:8px; }
+        .shorts-caption-status { font-size:13px; line-height:1.5; }
+        .shorts-candidate video { width:100%; aspect-ratio:9/16; background:#101827; border-radius:8px; object-fit:contain; }
+        .shorts-candidate h4 { font-size:16px; margin:14px 0 8px; }
+        .shorts-render { text-align:center; padding:36px 12px; }
+        .shorts-render progress { width:min(100%,560px); height:16px; accent-color:var(--accent); margin:24px 0; }
+        #shorts-create-status { margin-top:16px; white-space:pre-line; }
+        #shorts-draft-status { font-size:12px; color:var(--muted); }
+        #shorts-draft-status:empty { display:none; }
+        .shorts-steps button { border:0; background:none; color:inherit; font:inherit; text-align:left; width:100%; padding:0; cursor:pointer; }
+        @media(max-width:760px) { .shorts-editor,.shorts-candidates { grid-template-columns:1fr; } .shorts-preview { order:-1; } .shorts-hero { display:block; } .shorts-steps li { font-size:12px; } .shorts-candidate video { max-height:400px; } }
+        .shorts-storyboard { display:flex; gap:18px; overflow-x:auto; padding:12px 4px 22px; align-items:flex-start; scroll-snap-type:x proximity; }
+        #shorts-slides { display:contents; }
+        .shorts-drag-handle { touch-action:none; cursor:grab; user-select:none; }
+        .shorts-dragging { position:relative; z-index:20; cursor:grabbing; filter:drop-shadow(0 14px 16px #20345438); }
+        .shorts-storyboard .shorts-slide-tools { height:36px; margin:0 0 12px; flex-wrap:nowrap; justify-content:space-between; }
+        .shorts-storyboard .shorts-slide-tools button { border:1px solid #dce4ef; border-radius:9px; background:#f5f8fc; color:#405575; padding:7px 11px; font-weight:600; }
+        .shorts-storyboard .shorts-slide-tools button:hover { background:#e9f1ff; border-color:#a9c5f6; }
+        .shorts-storyboard .shorts-slide-tools .shorts-delete { margin-left:auto; color:#bd4552; background:#fff5f5; border-color:#f0d9dd; }
+        .shorts-dragging .shorts-drag-handle { cursor:grabbing; background:#e9f1ff; }
+        #shorts-add-slide { order:99; }
+        .shorts-story-card, #shorts-slides .shorts-slide { flex:0 0 210px; width:210px; padding:0; border:0; scroll-snap-align:start; }
+        .shorts-story-card h5, .shorts-slide h5 { font-size:15px; margin:0 0 12px; }
+        .shorts-card-button { display:block; width:100%; padding:0; border:1px solid #cdd8e5; border-radius:12px; overflow:hidden; background:#f5f7fb; color:var(--ink); cursor:pointer; }
+        .shorts-card-button span { display:block; padding:10px; }
+        #shorts .shorts-card-button canvas { width:100%; max-width:none; margin:0; border-radius:0; }
+        .shorts-video-placeholder { aspect-ratio:9/16; display:flex; flex-direction:column; justify-content:center; padding:24px; text-align:center; background:#eef2f7; border:1px dashed #aab9ce; border-radius:12px; font-size:14px; }
+        #shorts-add-slide { flex:0 0 160px; width:160px; margin-top:calc(85px + 208px * 8 / 9 - 90px); height:180px; min-height:180px; }
+        #shorts-card-dialog { width:min(760px,94vw); max-height:90vh; overflow:auto; border:0; border-radius:18px; padding:24px; color:var(--ink); }
+        #shorts-card-dialog::backdrop { background:#10203599; }
+        #shorts-card-dialog[open] { display:flex; flex-direction:column; overflow:hidden; }
+        #shorts-card-dialog .shorts-card-editor { overflow:auto; min-height:0; }
+        .shorts-card-footer { flex-shrink:0; align-items:center; padding-top:16px; margin-top:16px; border-top:1px solid #e2e8f0; }
+        #shorts-card-cancel { padding:7px 12px; font-size:13px; color:#bd3545; border-color:#efcbd1; background:#fff5f5; }
+        #shorts-card-close { min-width:140px; }
+        #shorts .shorts-review-video { display:block; width:min(100%,270px,39.375vh); height:auto; aspect-ratio:9/16; object-fit:contain; margin:0 auto; background:#101827; border-radius:8px; }
+        .shorts-review-delete { color:#bd3545; border-color:#efcbd1; background:#fff5f5; padding:7px 12px; font-size:13px; }
+        .shorts-production-progress { display:block; width:100%; height:18px; margin:18px 0; accent-color:var(--accent); }
+        #shorts .shorts-analysis-launch { margin:0 0 24px; padding:16px; background:#f8fafc; border:1px solid #e6ecf3; border-radius:12px; }
+        #shorts .shorts-analysis-launch #shorts-navigation-help { margin:0 0 14px; }
+        #shorts-start-analysis[hidden] { display:none; }
+        .shorts-review-actions { align-items:center; justify-content:space-between; margin-top:16px; }
+        .shorts-card-editor { display:grid; grid-template-columns:minmax(0,1fr) 220px; gap:24px; }
+        #shorts-card-preview { width:100%; height:auto; background:#172235; border-radius:12px; }
+        @media(max-width:560px) { .shorts-card-editor { grid-template-columns:1fr; } #shorts-card-preview { width:160px; margin:auto; } }
+    .shorts-intro-inactive .shorts-card-button { opacity: .4; }
+    .shorts-slide.shorts-intro-inactive { opacity: .55; }
+.shorts-slide-tools .shorts-intro-toggle { margin: 0; padding: 8px 12px; border-radius: 10px; background: #eef4ff; color: #245edb; cursor: pointer; }
+
+        /* Project and editor hierarchy; scoped to the shorts workspace. */
+        #shorts .shorts-button { min-height:40px; padding:9px 15px; font-size:14px; line-height:1.4; transition:background .15s,border-color .15s; }
+        #shorts .shorts-button:hover:not(:disabled) { border-color:#8eabd2; background:#f3f7fc; }
+        #shorts .shorts-button.primary:hover:not(:disabled) { background:#1859c1; color:#fff; }
+        #shorts .shorts-button:disabled { cursor:not-allowed; }
+        #shorts .shorts-project-heading { display:flex; align-items:center; justify-content:space-between; gap:20px; margin:28px 0 20px; }
+        #shorts .shorts-project-heading h4 { margin:0 0 6px; font-size:22px; font-weight:750; }
+        #shorts .shorts-project-heading p { margin:0; }
+        #shorts-project-status:empty { display:none; }
+        #shorts .shorts-delete-progress { display:flex; align-items:center; gap:8px; }
+        #shorts .shorts-delete-spinner { width:14px; height:14px; border:2px solid #dce4ef; border-top-color:#4361a6; border-radius:50%; animation:shorts-delete-spin .8s linear infinite; }
+        @keyframes shorts-delete-spin { to { transform:rotate(360deg); } }
+        @media (prefers-reduced-motion:reduce) { #shorts .shorts-delete-spinner { animation:none; } }
+        #shorts-project-list { display:grid; gap:12px; }
+        #shorts .shorts-project { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 24px; padding:22px 24px; margin:0; border:1px solid #dce4ef; border-radius:14px; background:#fff; }
+        #shorts .shorts-project h5 { margin:0; font-size:18px; line-height:1.5; font-weight:750; overflow-wrap:anywhere; }
+        #shorts .shorts-project > p { grid-column:1; margin:0; font-size:13px; }
+        #shorts .shorts-project .shorts-actions { grid-column:2; grid-row:1 / 3; align-self:center; margin:0; align-items:center; }
+        #shorts .shorts-project .shorts-delete { color:#b34a54; border-color:transparent; background:transparent; padding:8px 10px; font-size:13px; }
+        #shorts .shorts-project .shorts-delete:hover { background:#fff1f2; border-color:#efd2d7; }
+        #shorts .shorts-shell { padding:24px 28px; border-radius:16px; box-shadow:none; }
+        .shorts-editor-heading { display:flex; align-items:center; gap:16px; padding-bottom:16px; border-bottom:1px solid #edf1f6; }
+        #shorts-project-title { font-size:20px; font-weight:750; overflow-wrap:anywhere; }
+        #shorts .shorts-editor-heading .shorts-button { padding:7px 10px; min-height:36px; color:var(--muted); }
+        #shorts .shorts-topbar { min-height:44px; margin:14px 0 0; gap:12px; }
+        #shorts .shorts-steps { margin:20px 0; }
+        #shorts-navigation-help { margin:0 0 20px; padding:10px 14px; background:#f5f8fc; border-radius:8px; font-size:13px; }
+        #shorts-navigation-help:empty { display:none; }
+        #shorts .shorts-design-tools { justify-content:flex-start; gap:8px; margin:0; padding:14px; background:#f8fafc; border:1px solid #e6ecf3; border-radius:12px; }
+        #shorts #shorts-ai-ending-open { color:#fff; background:#7850bb; border-color:#6840a8; }
+        #shorts #shorts-ai-ending-open:hover:not(:disabled) { color:#fff; background:#633da0; }
+        #shorts #shorts-ai-ending-open[aria-busy="true"] svg { animation:shorts-ai-pulse 1s ease-in-out infinite alternate; }
+        @keyframes shorts-ai-pulse { to { opacity:.35; transform:rotate(15deg); } }
+        @media(prefers-reduced-motion:reduce) { #shorts #shorts-ai-ending-open svg { animation:none !important; } }
+        #shorts-random-background { color:#6d42b6; background:#f4effc; border-color:#e5d9f6; }
+        #shorts-all-backgrounds { color:#246bdb; background:#edf4ff; border-color:#d4e3fc; }
+        #shorts .shorts-slide-switches { gap:24px; margin:18px 0 6px; }
+        #shorts-create .shorts-slide-switches label { margin-bottom:8px; }
+        @media(max-width:640px) {
+            #shorts .shorts-shell { padding:18px 14px; }
+            #shorts .shorts-project-heading { align-items:flex-start; gap:12px; }
+            #shorts .shorts-project-heading h4 { font-size:19px; }
+            #shorts-project-new { white-space:nowrap; }
+            #shorts .shorts-project { padding:18px; grid-template-columns:1fr; }
+            #shorts .shorts-project .shorts-actions { grid-column:1; grid-row:auto; justify-content:flex-start; margin-top:8px; }
+            #shorts .shorts-design-tools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:10px; }
+            #shorts .shorts-design-tools .shorts-button { padding:9px 7px; font-size:12px; }
+            #shorts .shorts-topbar .shorts-step-actions { width:100%; justify-content:flex-end; gap:6px; }
+            #shorts-project-title { font-size:18px; }
+        }
+</style>
+    <div class="shorts-subtabs" role="tablist" aria-label="쇼츠 관리">
+        <button id="shorts-create-tab" type="button" role="tab" aria-selected="true" aria-controls="shorts-create-panel">제작하기</button>
+        <button id="shorts-completed-tab" type="button" role="tab" aria-selected="false" aria-controls="shorts-completed-panel" tabindex="-1">완성된 쇼츠보기</button>
+        <?php if (admin_has_automation_role()): ?>
+        <button id="shorts-automation-tab" type="button" role="tab" aria-selected="false" aria-controls="shorts-automation-panel" tabindex="-1">자동화</button>
+        <?php endif; ?>
+    </div>
+    <dialog id="shorts-video-dialog" aria-labelledby="shorts-video-heading" style="width:min(680px,92vw);max-height:85vh;border:0;border-radius:18px;padding:24px">
+        <div class="shorts-photo-header"><h4 id="shorts-video-heading">순천더교회 최신 영상 최대 30개</h4><button id="shorts-video-close" type="button" class="shorts-button">닫기</button></div>
+        <p id="shorts-video-status" role="status" class="shorts-muted"></p>
+        <div id="shorts-video-items" style="display:grid;gap:10px"></div>
+    </dialog>
+    <dialog id="shorts-photo-dialog" aria-labelledby="shorts-photo-heading">
+        <div class="shorts-photo-header"><h4 id="shorts-photo-heading">배경 사진 선택</h4><button id="shorts-close-photos" type="button" class="shorts-button" aria-label="사진 선택 닫기">닫기 ✕</button></div>
+        <div id="shorts-photo-grid" class="shorts-photo-grid"></div>
+    </dialog>
+    <section id="shorts-create-panel" role="tabpanel" aria-labelledby="shorts-create-tab">
+        <div id="shorts-projects">
+            <div class="shorts-project-heading"><div><h4>제작 프로젝트</h4><p class="shorts-muted">최대 30개 보관 · 초과하면 생성일이 오래된 프로젝트부터 정리됩니다.</p></div><button id="shorts-project-new" type="button" class="shorts-button primary">＋ 새 쇼츠 제작</button></div>
+            
+            <p id="shorts-project-status" role="status"></p><div id="shorts-project-list"></div>
+        </div>
+        <div id="shorts-editor" class="shorts-shell" hidden>
+            <div class="shorts-editor-heading"><button id="shorts-project-back" type="button" class="shorts-button">← 목록으로</button><span id="shorts-project-title"></span></div>
+            <div class="shorts-topbar">
+                <span id="shorts-draft-status" role="status"></span>
+                <div id="shorts-step-actions-1" class="shorts-actions shorts-step-actions"><button id="shorts-next-1" type="button" class="shorts-button primary">다음 →</button></div>
+                <div id="shorts-step-actions-2" class="shorts-actions shorts-step-actions" hidden><button id="shorts-back-2" type="button" class="shorts-button">← 이전</button><button id="shorts-next-final" type="button" class="shorts-button primary">최종 제작 설정 →</button></div>
+                <div id="shorts-step-actions-3" class="shorts-actions shorts-step-actions" hidden><button id="shorts-back-3" type="button" class="shorts-button">← 이전</button><button id="shorts-finalize" type="button" class="shorts-button primary" disabled>다음 →</button></div>
+                <div id="shorts-step-actions-4" class="shorts-actions shorts-step-actions" hidden><button id="shorts-back-4" type="button" class="shorts-button">← 디자인 편집</button><button id="shorts-send-telegram" type="button" class="shorts-button primary" disabled>텔레그램으로 미리보기 보내기</button><button id="shorts-submit" form="shorts-create" type="submit" class="shorts-button primary">최종 영상 제작 시작</button></div>
+            </div>
+            <ol class="shorts-steps" aria-label="제작 단계">
+                <li id="shorts-step-label-1" aria-current="step"><button type="button" id="shorts-go-1"><span>STEP 01</span>원본 선택</button></li><li id="shorts-step-label-3"><button type="button" id="shorts-go-3"><span>STEP 02</span>AI 장면 선택</button></li><li id="shorts-step-label-2"><button type="button" id="shorts-go-2"><span>STEP 03</span>인트로·엔딩·배경음악</button></li><li id="shorts-step-label-4"><button type="button" id="shorts-go-4"><span>STEP 04</span>최종 제작</button></li>
+            </ol>
+            <section id="shorts-preparation" class="shorts-preparation" hidden aria-label="서버 검수 준비">
+                <p id="shorts-preparation-status" role="status" aria-live="polite"></p>
+                <p id="shorts-preparation-detail" class="shorts-muted"></p>
+                <button type="button" id="shorts-preparation-cancel" class="shorts-button" hidden>자동 준비 중단</button>
+                <button type="button" id="shorts-preparation-retry" class="shorts-button" hidden>검수 준비 다시 요청</button>
+            </section>
+            <div id="shorts-navigation-panel">
+                <p id="shorts-navigation-help" class="shorts-muted" role="status"></p>
+                <div id="shorts-analysis-controls" class="shorts-actions">
+        <button id="shorts-download-source" type="button" class="shorts-button" hidden>영상 다운로드</button>
+        <button id="shorts-start-analysis" type="button" class="shorts-button primary" hidden>AI 분석</button>
+        <span id="shorts-analysis-count" class="shorts-muted" role="status">AI 분석 0/5회</span>
+    </div>
+            </div>
+            <form id="shorts-create">
+                <section id="shorts-step-1" aria-labelledby="shorts-step-label-1">
+
+                    <button id="shorts-load-latest" type="button" class="shorts-button primary"><span aria-hidden="true">▶</span> 순천더교회 최신 유튜브 불러오기</button> <button id="shorts-video-list" type="button" class="shorts-button" aria-haspopup="dialog"><span aria-hidden="true">☷</span> 목록에서 선택하기</button><p class="shorts-muted">순천더교회 최신 영상의 링크와 제목을 자동으로 불러옵니다. 저장된 초안은 그대로 이어서 작업할 수 있습니다.</p>
+                    <label>쇼츠 제목<textarea name="title" maxlength="100" rows="3" placeholder="예: 두려움 속에서도&#10;평안을 찾는 법" required></textarea><span class="shorts-muted">Enter로 줄을 바꾸면 인트로 영상에도 그대로 표시됩니다.</span></label>
+                    <label id="shorts-youtube-field">YouTube 영상 링크<input name="youtubeUrl" type="url" placeholder="https://www.youtube.com/watch?v=…"></label>
+                    <p id="shorts-latest-status" class="shorts-muted" role="status" aria-live="polite">순천더교회 최신 영상 확인 중… 링크와 제목을 직접 입력할 수도 있습니다.</p>
+                    <label>업로드 날짜<input name="sourcePublishedDate" type="date" min="0001-01-01" max="9999-12-31"><span class="shorts-muted">한국 시간 기준 · 인트로 상단 오른쪽에 표시됩니다. 직접 수정하거나 비워 둘 수 있습니다.</span></label>
+                    <p id="shorts-source-status" role="status"></p>
+                    <div class="shorts-notice">AI 장면 분석을 위해 원본 오디오와 전사 텍스트가 외부 AI 서비스에서 처리될 수 있습니다. 영상은 공개 게시되지 않습니다.</div>
+
+                </section>
+                <section id="shorts-step-2" aria-labelledby="shorts-step-label-2" hidden>
+
+                    <div class="shorts-actions shorts-design-tools" aria-label="AI 적용, 공통 설정, 배경 이미지 및 배경음악 선택">
+                        <button id="shorts-ai-ending-open" type="button" class="shorts-button" disabled><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:4px"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3ZM20 2v4M18 4h4"/></svg> AI 자동화 <span id="shorts-ai-design-count">0/5회</span></button>
+                        <button id="shorts-common-open" type="button" class="shorts-button" aria-haspopup="dialog"><span aria-hidden="true">⚙</span> 공통 설정</button>
+                        <button id="shorts-random-background" type="button" class="shorts-button"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:4px"><path d="m18 3 3 3-3 3M18 15l3 3-3 3M3 6h3c5 0 7 12 12 12h3M3 18h3c2 0 4-2 6-6s4-6 6-6h3"/></svg> 배경 무작위</button>
+                        <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap;margin:0"><input id="shorts-random-different" type="checkbox" style="width:16px;height:16px;margin:0"> 각각 다르게 <span class="shorts-muted">(기본: 모두 동일)</span></label>
+                        <button id="shorts-all-backgrounds" type="button" class="shorts-button" aria-haspopup="dialog" aria-controls="shorts-photo-dialog"><span aria-hidden="true">▧</span> 전체 배경에서 선택</button>
+                        <p id="shorts-ai-ending-status" class="shorts-muted" role="status" aria-live="polite">원본 설교와 선택한 장면으로 배경·음악·엔딩을 자동 구성합니다.</p>
+                    </div>
+                    <style>
+                        #shorts-all-backgrounds { color:#246bdb; background:#edf4ff; border-color:#d4e3fc; }
+                        #shorts-music-dialog { box-sizing:border-box; width:min(760px,94vw); max-height:90vh; overflow:auto; border:0; border-radius:18px; padding:24px; color:var(--ink); }
+                        #shorts-music-dialog::backdrop { background:#10203599; }
+                        .shorts-music-layout { display:grid; grid-template-columns:minmax(180px,1fr) minmax(0,1.4fr); gap:24px; }
+                        .shorts-music-list { display:flex; flex-direction:column; gap:8px; max-height:320px; overflow:auto; }
+                        .shorts-music-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:5px; align-items:center; }
+                        #shorts .shorts-music-row > .shorts-button { padding:8px; }
+                        #shorts .shorts-music-track { flex:0 0 auto; height:auto; min-height:40px; text-align:left; white-space:normal; overflow-wrap:anywhere; }
+                        #shorts .shorts-music-track[aria-pressed="true"] { color:#1859c1; background:#edf4ff; border-color:#8eabd2; }
+                        #shorts-music-audio { display:block; width:100%; margin:12px 0; }
+                        #shorts-music-range { width:100%; margin:4px 0 12px; }
+                        #shorts #shorts-music-summary {
+                            margin:0 0 0 auto; padding:10px 14px; border:1px solid #cbdaf0;
+                            border-radius:10px; background:#f3f7ff; color:#294366;
+                            font-size:13px; font-weight:600; text-align:right; overflow-wrap:anywhere;
+                        }
+                        #shorts .shorts-slide-switches { align-items:center; }
+                        #shorts #shorts-ai-ending-status {
+                            flex-basis:100%; grid-column:1 / -1; margin:2px 0 0;
+                            color:#64518b; font-size:13px; line-height:1.6;
+                        }
+                        #shorts #shorts-ai-ending-status[aria-busy="true"] { font-weight:600; }
+                        @media(max-width:560px) {
+                            #shorts #shorts-music-summary { width:100%; box-sizing:border-box; }
+                        }
+                        #shorts-music-error:empty { display:none; }
+                        @media(max-width:700px) {
+                            #shorts-music-dialog { padding:18px; }
+                            .shorts-music-layout { grid-template-columns:1fr; gap:16px; }
+                            .shorts-music-list { max-height:180px; }
+                            #shorts-music-dialog .shorts-card-footer { position:sticky; bottom:0; background:#fff; padding-bottom:4px; }
+                        }
+                    </style>
+                    <dialog id="shorts-music-dialog" aria-labelledby="shorts-music-title">
+                        <h4 id="shorts-music-title">배경음악 선택</h4>
+                        <p class="shorts-muted">곡 이름으로 선택하고 ‘듣기’로 재생하세요. ‘이 음악 적용’을 눌러야 프로젝트에 저장됩니다. 서버의 라이선스 확인 음원만 사용합니다.</p>
+                        <p id="shorts-music-catalog-status" class="shorts-muted" role="status"></p>
+                        <div class="shorts-music-layout">
+                            <div id="shorts-music-list" class="shorts-music-list" role="group" aria-label="사용 가능한 배경음악"></div>
+                            <div class="shorts-music-controls">
+                                <p id="shorts-music-license" class="shorts-muted"></p>
+                                <audio id="shorts-music-audio" controls preload="metadata" aria-label="선택한 음악 미리듣기"></audio>
+                                <label for="shorts-music-volume">말소리 기준 음악 크기 (%)</label>
+                                <input id="shorts-music-volume" type="number" min="0" max="100" step="any" value="25" inputmode="decimal" aria-describedby="shorts-music-volume-help">
+                                <input id="shorts-music-volume-range" type="range" min="0" max="100" step="0.1" value="25" aria-label="말소리 기준 음악 크기 (%)" aria-describedby="shorts-music-volume-help">
+                                <p id="shorts-music-volume-help" class="shorts-muted">측정 가능 시 기본 25%는 선택한 말소리보다 3dB 낮은 강한 음악 기준입니다. 음악이 말소리를 가릴 수 있습니다. 비율로 조절하며 0%는 음소거입니다. 인트로·본편·엔딩에 같은 크기(최대 4배)를 적용하고 말소리는 바꾸지 않습니다.</p>
+                                <p id="shorts-music-level-status" class="shorts-muted" role="status"></p>
+                                <label>음악 시작 위치 (초)<input id="shorts-music-start" type="number" min="0" max="86400" step="any" value="0" inputmode="decimal" disabled></label>
+                                <input id="shorts-music-range" type="range" min="0" max="0" step="0.1" value="0" aria-label="음악 시작 위치 탐색">
+                                <button id="shorts-music-use-position" type="button" class="shorts-button">현재 재생 위치를 시작점으로</button>
+                                <p id="shorts-music-window" class="shorts-muted" aria-live="polite"></p>
+                            </div>
+                        </div>
+                        <div class="shorts-actions">
+                            <button id="shorts-music-generate" type="button" class="shorts-button" disabled aria-describedby="shorts-music-generation-help">AI 음악 생성 (1곡)</button>
+                            <button id="shorts-music-more" type="button" class="shorts-button">새 음악 추가·다운로드 (최대 3곡)</button>
+                            <button id="shorts-music-refresh" type="button" class="shorts-button">목록 새로고침</button>
+                            <button id="shorts-music-delete" type="button" class="shorts-button">선택한 곡 삭제</button>
+                        </div>
+                        <p id="shorts-music-generation-help" class="shorts-muted">밝고 따뜻한 현대적 설교 배경 연주곡 · 보컬 없음 · 요청당 1곡. OpenRouter 제공자 표시 가격 기준 예상 US$0.08/곡이며 실제 청구액을 보장하지 않습니다. AI 생성 음원은 CC0가 아니며 제공자 이용 조건이 적용됩니다. 생성 후에도 현재 프로젝트 음악은 바뀌지 않고 자동 재생되지 않습니다.</p>
+                        <p id="shorts-music-generation-status" class="shorts-muted" role="status"></p>
+                        <p id="shorts-music-maintenance-status" class="shorts-muted" role="status" aria-live="polite"></p>
+                        <p id="shorts-music-duration" class="shorts-muted"></p>
+                        <p id="shorts-music-warning" class="shorts-notice" role="status" hidden></p>
+                        <p id="shorts-music-error" class="shorts-error" role="alert"></p>
+                        <div class="shorts-actions shorts-card-footer">
+                            <button id="shorts-music-cancel" type="button" class="shorts-button">취소</button>
+                            <button id="shorts-music-apply" type="button" class="shorts-button primary">적용</button>
+                        </div>
+                    </dialog>
+                    <dialog id="shorts-common-settings" aria-labelledby="shorts-common-title">
+                        <h4 id="shorts-common-title">공통 설정 <span class="shorts-muted">· 글꼴 / 크기 / 시간 / 전환</span></h4>
+                        <div class="shorts-grid" style="margin-top:16px">
+                            <label>전체 글꼴<select id="shorts-ending-font"><option value="nanum-gothic">나눔고딕</option><option value="nanum-myeongjo">나눔명조</option><option value="nanum-square-round">나눔스퀘어라운드</option><option value="nanum-barun-gothic">나눔바른고딕</option><option value="nanum-square">나눔스퀘어</option><option value="nanum-gothic-coding">나눔고딕코딩</option></select></label>
+                            <label>전체 전환 효과<select id="shorts-common-transition"><option value="none">없음</option><option value="fade">페이드</option><option value="slideleft">왼쪽으로 밀기</option><option value="slideright">오른쪽으로 밀기</option><option value="slideup">위로 밀기</option><option value="slidedown">아래로 밀기</option><option value="wipeleft">왼쪽으로 닦아내기</option><option value="wiperight">오른쪽으로 닦아내기</option></select></label>
+                            <label>인트로 글씨 크기 (32–200)<input id="shorts-common-intro-size" type="number" min="32" max="200" step="1" value="90"></label>
+                            <label>엔딩 글씨 크기 (32–120)<input id="shorts-ending-size" type="number" min="32" max="120" step="1" value="54"></label>
+                        </div>
+                        <div class="shorts-grid">
+                            <label>인트로 시간 (0.8–15초)<input id="shorts-common-intro-duration" type="number" min="0.8" max="15" step="any" value="2"></label>
+                            <label>엔딩 기본 시간 (0.8–15초)<input id="shorts-common-ending-duration" type="number" min="0.8" max="15" step="any" value="5"></label>
+                        </div>
+                        <p class="shorts-muted">적용하면 모든 슬라이드의 글꼴·크기·배경·시간·전환을 변경하고 새 엔딩의 기본값으로 사용합니다. 본편 길이와 내용·순서는 유지됩니다. 전환은 각 슬라이드 뒤에 0.4초 적용되며 마지막 슬라이드에는 적용되지 않습니다. 정지 미리보기에서는 전환이 재생되지 않습니다.</p>
+                        <div hidden><select id="shorts-ending-background"></select><button id="shorts-ending-photos" type="button">전체 이미지에서 선택</button><canvas id="shorts-slide-preview" width="360" height="640" hidden></canvas><label class="shorts-remember-photo"><input id="shorts-remember-background" type="checkbox">다음에도 이 사진 선택하기</label><p id="shorts-background-status" class="shorts-muted" role="status"></p></div>
+<p id="shorts-ending-status" class="shorts-muted" role="status"></p>
+                        <div class="shorts-actions"><button id="shorts-common-cancel" type="button" class="shorts-button">취소</button><button id="shorts-ending-apply" type="button" class="shorts-button primary">전체에 적용</button></div>
+                    </dialog>
+                    <div class="shorts-slide-switches"><label id="shorts-intro-toggle-label" class="shorts-intro-toggle"><input id="shorts-intro-enabled" role="switch" type="checkbox" checked>인트로 <span id="shorts-intro-state">사용</span></label><label class="shorts-intro-toggle"><input id="shorts-ending-enabled" role="switch" type="checkbox" checked>엔딩 <span id="shorts-ending-state" role="status">사용</span></label><button id="shorts-music-summary" type="button" class="shorts-button" aria-haspopup="dialog" aria-controls="shorts-music-dialog" aria-label="배경음악 선택 열기" aria-live="polite">배경음악 없음</button></div>
+<div hidden><label>전체 글꼴<select id="shorts-font"><option value="nanum-gothic">나눔고딕</option><option value="nanum-myeongjo">나눔명조</option><option value="nanum-square-round">나눔스퀘어라운드</option><option value="nanum-barun-gothic">나눔바른고딕</option><option value="nanum-square">나눔스퀘어</option><option value="nanum-gothic-coding">나눔고딕코딩</option></select></label><p id="shorts-font-status" class="shorts-muted" role="status"></p></div>
+
+                    
+                    <p id="shorts-order-status" role="status" aria-live="polite"></p>
+                    <div id="shorts-storyboard" class="shorts-storyboard" role="region" aria-label="인트로, 본편, 엔딩 순서" tabindex="0">
+                        <div id="shorts-intro-preview-panel" class="shorts-story-card"><h5 id="shorts-intro-heading">인트로 · 1초</h5><button id="shorts-edit-intro" type="button" class="shorts-card-button" aria-label="인트로 편집" aria-haspopup="dialog"><canvas id="shorts-intro-preview" width="360" height="640" aria-label="인트로 미리보기"></canvas><span>인트로 편집</span></button></div>
+                        <div id="shorts-body-card" class="shorts-story-card"><h5>본편</h5><button id="shorts-body-reselect" type="button" class="shorts-video-placeholder" aria-label="STEP 02에서 AI 장면 재선택하기"><strong>선택한 본편</strong><span id="shorts-body-selection" role="status">아직 영상이 선택되지 않았습니다.</span></button><button id="shorts-body-open" type="button" class="shorts-button">STEP 02에서 AI 장면 재선택하기</button></div>
+                        <div id="shorts-slides"></div>
+                        <button id="shorts-add-slide" type="button" class="shorts-button">+ 엔딩 추가<br>(최대 10장)</button>
+                    </div>
+                    
+                    <dialog id="shorts-card-dialog" aria-labelledby="shorts-card-heading"><div class="shorts-photo-header"><h4 id="shorts-card-heading">카드 편집</h4></div><div class="shorts-card-editor"><div><label id="shorts-card-title-field" hidden>제목 (선택 · 최대 100자)<input id="shorts-card-title" type="text" placeholder="제목 없이 본문만 표시할 수도 있습니다"></label><label><span id="shorts-card-text-label">내용</span><textarea id="shorts-card-text" rows="5"></textarea></label><div id="shorts-card-header-fields"><label>상단 교회명<input id="shorts-card-church" type="text" maxlength="30" placeholder="라이트하우스 순천 더교회"></label><label>상단 오른쪽 날짜<input id="shorts-card-date" type="date" min="0001-01-01" max="9999-12-31"></label></div><label>글꼴<select id="shorts-card-font"><option value="">공통 글꼴 사용</option><option value="nanum-gothic">나눔고딕</option><option value="nanum-myeongjo">나눔명조</option><option value="nanum-square-round">나눔스퀘어라운드</option><option value="nanum-barun-gothic">나눔바른고딕</option><option value="nanum-square">나눔스퀘어</option><option value="nanum-gothic-coding">나눔고딕코딩</option></select></label><label><span id="shorts-card-size-label">글자 크기 (32–120)</span><input id="shorts-card-size" type="number" min="32" max="120" step="1"></label><label>시간 (0.8–15초, 엔딩은 비우면 기본값)<input id="shorts-card-duration" type="number" min="0.8" max="15" step="any"></label><label>다음 슬라이드로 전환<select id="shorts-card-transition"><option value="">공통 전환 사용</option><option value="none">없음</option><option value="fade">페이드</option><option value="slideleft">왼쪽으로 밀기</option><option value="slideright">오른쪽으로 밀기</option><option value="slideup">위로 밀기</option><option value="slidedown">아래로 밀기</option><option value="wipeleft">왼쪽으로 닦아내기</option><option value="wiperight">오른쪽으로 닦아내기</option></select></label><p class="shorts-muted">전환은 0.4초이며 마지막 슬라이드에는 적용되지 않습니다. 정지 미리보기에는 전환 효과가 표시되지 않습니다.</p><select id="shorts-card-background" hidden aria-label="배경"></select><p id="shorts-card-status" role="status" class="shorts-muted">변경사항은 즉시 카드에 반영됩니다.</p></div><div class="shorts-card-preview-column">
+                            <canvas id="shorts-card-preview" width="360" height="640" aria-label="편집 중인 카드 실시간 미리보기"></canvas>
+                            <button id="shorts-card-photos" type="button" class="shorts-button">전체 이미지에서 선택</button>
+                        </div></div><footer class="shorts-actions shorts-card-footer"><button id="shorts-card-cancel" type="button" class="shorts-button">취소</button><button id="shorts-card-close" type="button" class="shorts-button primary" autofocus>완료 · 닫기</button></footer></dialog>
+
+                </section>
+                <section id="shorts-step-3" aria-labelledby="shorts-step-label-3" hidden>
+
+                    <h4>세 장면 중 하나를 선택하세요.</h4>
+                    <div class="shorts-analysis-history-wrap">
+                        <p id="shorts-analysis-history-label">이전 분석 보기</p>
+                        <div id="shorts-analysis-history" role="group" aria-labelledby="shorts-analysis-history-label"><span class="shorts-muted">분석 이력 없음</span></div>
+                    </div>
+                    <p id="shorts-analysis-status" class="shorts-notice" role="status">AI 분석을 기다리는 중입니다. 준비되지 않은 미리보기는 표시하지 않습니다.</p>
+                    <progress id="shorts-analysis-progress" max="100" aria-label="영상 다운로드 및 AI 분석 진행" hidden></progress>
+                        <ul id="shorts-analysis-actions" aria-label="실패한 분석 다시 시도"></ul>
+                    
+                    <div id="shorts-candidates" class="shorts-candidates"></div>
+                    <p class="shorts-muted">본편 후보 3개를 듣고 자막을 검수한 뒤 정확히 하나를 선택하세요. 검수 재생은 기본 1.2배(1~1.8배)이며 선택한 장면의 속도는 본편·최종 제작에도 저장됩니다. 자막 시간은 원본 기준이며 화면에는 최대 3줄씩 표시합니다. 긴 자막은 자막 영역을 스크롤하거나 키보드로 확인할 수 있고, 편집기에는 전체 원문이 유지됩니다. 수정한 자막은 저장 후 새로고침해도 유지되며, 인트로·엔딩·음악은 다음 단계에서 설정합니다.</p>
+
+                </section>
+                <section id="shorts-step-4" aria-labelledby="shorts-step-label-4" hidden>
+
+                    <div id="shorts-body-preparation" class="shorts-muted" aria-live="polite">
+                        <p id="shorts-body-status" role="status">최종 미리보기는 브라우저에서만 재생합니다. 서버 제작은 시작하지 않습니다.</p>
+                        <button id="shorts-body-render" type="button" class="shorts-button">준비 다시 시도</button>
+                    </div>
+                    <div id="shorts-sequence" class="shorts-render">
+                        <h4>최종 미리보기</h4>
+                        <div style="position:relative;width:100%;max-width:360px;aspect-ratio:9/16;margin:auto;background:#000">
+                            <canvas id="shorts-sequence-slide" width="360" height="640" style="width:100%;display:block"></canvas>
+                            <video id="shorts-sequence-video" playsinline preload="metadata" hidden style="width:100%;height:100%;object-fit:contain;display:block"></video>
+                            <div id="shorts-sequence-title" hidden style="position:absolute;top:16.979167%;transform:translateY(-50%);left:7.407407%;width:85.185186%;color:white;text-align:center;white-space:pre-line;font-size:60px;font-weight:400;line-height:1.3;overflow-wrap:anywhere;overflow:hidden;pointer-events:none"></div>
+                            <div id="shorts-sequence-captions" class="shorts-caption-display" style="position:absolute;top:83.020833%;transform:translateY(-50%);left:5%;width:90%;white-space:pre-line;text-align:center;color:white;font-size:26px;line-height:1.3;max-height:3.9em;overflow:hidden;overflow-wrap:normal;word-break:normal;padding:0;background:transparent"></div>
+                        </div>
+                        <audio id="shorts-sequence-music" preload="metadata" hidden></audio>
+                        <div style="display:flex;align-items:center;gap:12px;margin:16px 0">
+                            <input id="shorts-sequence-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="최종 미리보기 재생 위치" style="flex:1;min-width:0;accent-color:#2563eb">
+                            <output id="shorts-sequence-time" style="white-space:nowrap;font-variant-numeric:tabular-nums">0:00 / 0:00</output>
+                        </div>
+                        <p id="shorts-sequence-music-status" class="shorts-muted" role="status"></p>
+                        <p id="shorts-sequence-status" role="status"></p>
+                        <p id="shorts-sequence-caption-timing" class="shorts-muted" role="status">자막은 원본 타임스탬프를 사용합니다. 긴 자막의 페이지 전환은 글자 수 기준 추정이며 실제 발화 정렬이 아닙니다.</p>
+                        <button id="shorts-sequence-play" type="button" class="shorts-button">재생</button>
+                        <button id="shorts-sequence-restart" type="button" class="shorts-button">처음부터</button>
+                        <p class="shorts-muted">브라우저 구성 미리보기입니다. 활성 카드 순서대로 인트로·엔딩은 각각 저장한 시간, 본편은 저장한 속도와 수정 자막으로 재생합니다. 선택한 배경음악도 함께 재생합니다. 최종 효과·전환 겹침·무음 제거는 반영하지 않아 완성 영상의 전체 길이와 차이가 날 수 있습니다. 실제 영상은 아래 제작 버튼을 누른 뒤 확인하세요.</p>
+                    </div>
+                    <div class="shorts-render"><div class="shorts-eyebrow">FINAL RENDER</div>
+<div id="shorts-youtube-management" hidden>
+<button id="shorts-youtube-connect" type="button" class="shorts-button">Google 계정으로 YouTube 연결</button>
+<button id="shorts-youtube-disconnect" type="button" class="shorts-button">YouTube 연결 해제</button>
+<p id="shorts-youtube-status" role="status">전체 관리자만 연결을 관리할 수 있습니다. 지정된 교회 채널만 연결되며 업로드는 비공개입니다.</p>
+</div>
+<label><input id="shorts-auto-upload" type="checkbox"> 순천더교회 유튜브에 비공개 자동 업로드</label>
+<p class="shorts-muted">유튜브 연결 전에는 자동 업로드할 수 없습니다. 영상 제작과 다운로드는 별도로 이용할 수 있습니다.</p>
+
+<p id="shorts-upload-capability" role="status"></p><p id="shorts-upload-status" role="status"></p>
+<video id="shorts-final-preview" controls playsinline preload="metadata" hidden style="max-height:65vh;max-width:100%"></video><h4 id="shorts-render-heading">최종 제작을 준비해 주세요.</h4><progress id="shorts-progress" hidden max="100" aria-label="서버 제작 진행률"></progress><p id="shorts-render-status" role="status">STEP 02에서 장면을 고르고 STEP 03에서 디자인한 뒤 제작해 주세요.</p><p class="shorts-muted">완료되면 이 화면에서 인트로·본편·엔딩을 합친 전체 영상을 확인할 수 있습니다. 창을 닫아도 서버 제작은 계속됩니다.</p><button id="shorts-show-completed" type="button" class="shorts-button">완성 쇼츠 보기</button><button id="shorts-new" type="button" class="shorts-button">새 쇼츠 시작</button></div>
+                </section>
+                <p id="shorts-create-status" role="status" aria-live="polite"></p>
+            </form>
+        </div>
+    </section>
+    <section id="shorts-completed-panel" role="tabpanel" aria-labelledby="shorts-completed-tab" hidden>
+        <div class="d-flex justify-content-between align-items-center mb-3"><h5 class="fw-bold mb-0">완성 쇼츠</h5><button id="shorts-refresh" type="button" class="shorts-button">새로고침</button></div>
+        <p class="shorts-muted">최근 완성된 쇼츠 최대 20개를 보관합니다. 새 영상이 완성되면 가장 오래된 완성 영상부터 정리됩니다.</p>
+        <p id="shorts-status" role="status">완성 영상을 불러오는 중입니다.</p><div id="shorts-list" class="row g-3"></div>
+    </section>
+    <?php if (admin_has_automation_role()) require __DIR__ . '/DKEngine/shorts-automation-panel.php'; ?>
+</div>
+
+<style>
+#shorts-body-editor:not([open]) { display:none; }
+#shorts-body-editor[open] { display:flex; flex-direction:column; gap:16px; width:min(680px,90vw); max-height:85vh; overflow:auto; border:0; border-radius:18px; padding:24px; }
+#shorts-body-editor::backdrop { background:#10203599; }
+
+        /* Project and editor hierarchy; scoped to the shorts workspace. */
+        #shorts .shorts-button { min-height:40px; padding:9px 15px; font-size:14px; line-height:1.4; transition:background .15s,border-color .15s; }
+        #shorts .shorts-button:hover:not(:disabled) { border-color:#8eabd2; background:#f3f7fc; }
+        #shorts .shorts-button.primary:hover:not(:disabled) { background:#1859c1; color:#fff; }
+        #shorts .shorts-button:disabled { cursor:not-allowed; }
+        #shorts .shorts-project-heading { display:flex; align-items:center; justify-content:space-between; gap:20px; margin:28px 0 20px; }
+        #shorts .shorts-project-heading h4 { margin:0 0 6px; font-size:22px; font-weight:750; }
+        #shorts .shorts-project-heading p { margin:0; }
+        #shorts-project-status:empty { display:none; }
+        #shorts-project-list { display:grid; gap:12px; }
+        #shorts .shorts-project { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 24px; padding:22px 24px; margin:0; border:1px solid #dce4ef; border-radius:14px; background:#fff; }
+        #shorts .shorts-project h5 { margin:0; font-size:18px; line-height:1.5; font-weight:750; overflow-wrap:anywhere; }
+        #shorts .shorts-project > p { grid-column:1; margin:0; font-size:13px; }
+        #shorts .shorts-project .shorts-actions { grid-column:2; grid-row:1 / 3; align-self:center; margin:0; align-items:center; }
+        #shorts .shorts-project .shorts-delete { color:#b34a54; border-color:transparent; background:transparent; padding:8px 10px; font-size:13px; }
+        #shorts .shorts-project .shorts-delete:hover { background:#fff1f2; border-color:#efd2d7; }
+        #shorts .shorts-shell { padding:24px 28px; border-radius:16px; box-shadow:none; }
+        .shorts-editor-heading { display:flex; align-items:center; gap:16px; padding-bottom:16px; border-bottom:1px solid #edf1f6; }
+        #shorts-project-title { font-size:20px; font-weight:750; overflow-wrap:anywhere; }
+        #shorts .shorts-editor-heading .shorts-button { padding:7px 10px; min-height:36px; color:var(--muted); }
+        #shorts .shorts-topbar { min-height:44px; margin:14px 0 0; gap:12px; }
+        #shorts .shorts-steps { margin:20px 0; }
+        #shorts-navigation-help { margin:0 0 20px; padding:10px 14px; background:#f5f8fc; border-radius:8px; font-size:13px; }
+        #shorts-navigation-help:empty { display:none; }
+        #shorts .shorts-design-tools { justify-content:flex-start; gap:8px; margin:0; padding:14px; background:#f8fafc; border:1px solid #e6ecf3; border-radius:12px; }
+        #shorts-random-background { color:#6d42b6; background:#f4effc; border-color:#e5d9f6; }
+        #shorts-all-backgrounds { color:#246bdb; background:#edf4ff; border-color:#d4e3fc; }
+        #shorts .shorts-slide-switches { gap:24px; margin:18px 0 6px; }
+        #shorts-create .shorts-slide-switches label { margin-bottom:8px; }
+        @media(max-width:640px) {
+            #shorts .shorts-shell { padding:18px 14px; }
+            #shorts .shorts-project-heading { align-items:flex-start; gap:12px; }
+            #shorts .shorts-project-heading h4 { font-size:19px; }
+            #shorts-project-new { white-space:nowrap; }
+            #shorts .shorts-project { padding:18px; grid-template-columns:1fr; }
+            #shorts .shorts-project .shorts-actions { grid-column:1; grid-row:auto; justify-content:flex-start; margin-top:8px; }
+            #shorts .shorts-design-tools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:10px; }
+            #shorts .shorts-design-tools .shorts-button { padding:9px 7px; font-size:12px; }
+            #shorts .shorts-topbar .shorts-step-actions { width:100%; justify-content:flex-end; gap:6px; }
+            #shorts-project-title { font-size:18px; }
+        }
+</style>
+<dialog id="shorts-body-editor" aria-labelledby="shorts-body-title">
+<h4 id="shorts-body-title">본편 설정 · 실제 영상 미리보기</h4>
+<label>재생 속도 <select id="shorts-body-speed"><option value="1">1배</option><option value="1.1">1.1배</option><option value="1.2" selected>1.2배</option><option value="1.3">1.3배</option><option value="1.4">1.4배</option><option value="1.5">1.5배</option><option value="1.6">1.6배</option><option value="1.7">1.7배</option><option value="1.8">1.8배</option></select></label>
+<label>엔딩 배경 <select id="shorts-body-background"></select></label>
+<p id="shorts-body-music-summary" class="shorts-muted">배경음악 없음</p>
+<p class="shorts-muted">배경음악과 시작 위치는 STEP 03의 ‘배경음악 선택’에서 변경합니다. 본편 미리보기에는 음악이 들어가지 않습니다.</p>
+<label><input id="shorts-body-silence" type="checkbox" checked> 긴 무음 구간 제거</label>
+<p class="shorts-muted">말소리가 잘리지 않도록 긴 무음만 보수적으로 줄입니다. 서버에서 속도·무음 설정을 실제 영상에 적용하며 최종 제작에도 동일하게 사용합니다.</p>
+<video id="shorts-body-preview" controls playsinline preload="metadata" hidden style="max-height:55vh;max-width:100%"></video>
+
+<button id="shorts-body-close" type="button" class="shorts-button">닫기</button>
+</dialog>
+
+<style>.shorts-steps button:disabled{opacity:.45;cursor:not-allowed}.shorts-actions{flex-wrap:wrap}#shorts-create>section>.shorts-actions:first-child{margin-bottom:20px;justify-content:flex-end}
+        /* Project and editor hierarchy; scoped to the shorts workspace. */
+        #shorts .shorts-button { min-height:40px; padding:9px 15px; font-size:14px; line-height:1.4; transition:background .15s,border-color .15s; }
+        #shorts .shorts-button:hover:not(:disabled) { border-color:#8eabd2; background:#f3f7fc; }
+        #shorts .shorts-button.primary:hover:not(:disabled) { background:#1859c1; color:#fff; }
+        #shorts .shorts-button:disabled { cursor:not-allowed; }
+        #shorts .shorts-project-heading { display:flex; align-items:center; justify-content:space-between; gap:20px; margin:28px 0 20px; }
+        #shorts .shorts-project-heading h4 { margin:0 0 6px; font-size:22px; font-weight:750; }
+        #shorts .shorts-project-heading p { margin:0; }
+        #shorts-project-status:empty { display:none; }
+        #shorts-project-list { display:grid; gap:12px; }
+        #shorts .shorts-project { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 24px; padding:22px 24px; margin:0; border:1px solid #dce4ef; border-radius:14px; background:#fff; }
+        #shorts .shorts-project h5 { margin:0; font-size:18px; line-height:1.5; font-weight:750; overflow-wrap:anywhere; }
+        #shorts .shorts-project > p { grid-column:1; margin:0; font-size:13px; }
+        #shorts .shorts-project .shorts-actions { grid-column:2; grid-row:1 / 3; align-self:center; margin:0; align-items:center; }
+        #shorts .shorts-project .shorts-delete { color:#b34a54; border-color:transparent; background:transparent; padding:8px 10px; font-size:13px; }
+        #shorts .shorts-project .shorts-delete:hover { background:#fff1f2; border-color:#efd2d7; }
+        #shorts .shorts-shell { padding:24px 28px; border-radius:16px; box-shadow:none; }
+        .shorts-editor-heading { display:flex; align-items:center; gap:16px; padding-bottom:16px; border-bottom:1px solid #edf1f6; }
+        #shorts-project-title { font-size:20px; font-weight:750; overflow-wrap:anywhere; }
+        #shorts .shorts-editor-heading .shorts-button { padding:7px 10px; min-height:36px; color:var(--muted); }
+        #shorts .shorts-topbar { min-height:44px; margin:14px 0 0; gap:12px; }
+        #shorts .shorts-steps { margin:20px 0; }
+        #shorts-navigation-help { margin:0 0 20px; padding:10px 14px; background:#f5f8fc; border-radius:8px; font-size:13px; }
+        #shorts-navigation-help:empty { display:none; }
+        #shorts .shorts-design-tools { justify-content:flex-start; gap:8px; margin:0; padding:14px; background:#f8fafc; border:1px solid #e6ecf3; border-radius:12px; }
+        #shorts-random-background { color:#6d42b6; background:#f4effc; border-color:#e5d9f6; }
+        #shorts-all-backgrounds { color:#246bdb; background:#edf4ff; border-color:#d4e3fc; }
+        #shorts .shorts-slide-switches { gap:24px; margin:18px 0 6px; }
+        #shorts-create .shorts-slide-switches label { margin-bottom:8px; }
+        @media(max-width:640px) {
+            #shorts .shorts-shell { padding:18px 14px; }
+            #shorts .shorts-project-heading { align-items:flex-start; gap:12px; }
+            #shorts .shorts-project-heading h4 { font-size:19px; }
+            #shorts-project-new { white-space:nowrap; }
+            #shorts .shorts-project { padding:18px; grid-template-columns:1fr; }
+            #shorts .shorts-project .shorts-actions { grid-column:1; grid-row:auto; justify-content:flex-start; margin-top:8px; }
+            #shorts .shorts-design-tools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:10px; }
+            #shorts .shorts-design-tools .shorts-button { padding:9px 7px; font-size:12px; }
+            #shorts .shorts-topbar .shorts-step-actions { width:100%; justify-content:flex-end; gap:6px; }
+            #shorts-project-title { font-size:18px; }
+        }
+</style>
+
+<style>
+#shorts-project-list { display:grid; gap:12px; margin:20px 0; }
+.shorts-project { border:1px solid #dce3ea; border-radius:12px; padding:20px; background:#fff; }
+.shorts-project h5 { margin:0 0 8px; }
+#shorts-common-settings { width:min(680px,90vw); max-height:85vh; overflow:auto; border:0; border-radius:18px; padding:24px; }
+#shorts-common-settings::backdrop { background:#10203599; }
+
+        /* Project and editor hierarchy; scoped to the shorts workspace. */
+        #shorts .shorts-button { min-height:40px; padding:9px 15px; font-size:14px; line-height:1.4; transition:background .15s,border-color .15s; }
+        #shorts .shorts-button:hover:not(:disabled) { border-color:#8eabd2; background:#f3f7fc; }
+        #shorts .shorts-button.primary:hover:not(:disabled) { background:#1859c1; color:#fff; }
+        #shorts .shorts-button:disabled { cursor:not-allowed; }
+        #shorts .shorts-project-heading { display:flex; align-items:center; justify-content:space-between; gap:20px; margin:28px 0 20px; }
+        #shorts .shorts-project-heading h4 { margin:0 0 6px; font-size:22px; font-weight:750; }
+        #shorts .shorts-project-heading p { margin:0; }
+        #shorts-project-status:empty { display:none; }
+        #shorts-project-list { display:grid; gap:12px; }
+        #shorts .shorts-project { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 24px; padding:22px 24px; margin:0; border:1px solid #dce4ef; border-radius:14px; background:#fff; }
+        #shorts .shorts-project h5 { margin:0; font-size:18px; line-height:1.5; font-weight:750; overflow-wrap:anywhere; }
+        #shorts .shorts-project > p { grid-column:1; margin:0; font-size:13px; }
+        #shorts .shorts-project .shorts-actions { grid-column:2; grid-row:1 / 3; align-self:center; margin:0; align-items:center; }
+        #shorts .shorts-project .shorts-delete { color:#b34a54; border-color:transparent; background:transparent; padding:8px 10px; font-size:13px; }
+        #shorts .shorts-project .shorts-delete:hover { background:#fff1f2; border-color:#efd2d7; }
+        #shorts .shorts-shell { padding:24px 28px; border-radius:16px; box-shadow:none; }
+        .shorts-editor-heading { display:flex; align-items:center; gap:16px; padding-bottom:16px; border-bottom:1px solid #edf1f6; }
+        #shorts-project-title { font-size:20px; font-weight:750; overflow-wrap:anywhere; }
+        #shorts .shorts-editor-heading .shorts-button { padding:7px 10px; min-height:36px; color:var(--muted); }
+        #shorts .shorts-topbar { min-height:44px; margin:14px 0 0; gap:12px; }
+        #shorts .shorts-steps { margin:20px 0; }
+        #shorts-navigation-help { margin:0 0 20px; padding:10px 14px; background:#f5f8fc; border-radius:8px; font-size:13px; }
+        #shorts-navigation-help:empty { display:none; }
+        #shorts .shorts-design-tools { justify-content:flex-start; gap:8px; margin:0; padding:14px; background:#f8fafc; border:1px solid #e6ecf3; border-radius:12px; }
+        #shorts-random-background { color:#6d42b6; background:#f4effc; border-color:#e5d9f6; }
+        #shorts-all-backgrounds { color:#246bdb; background:#edf4ff; border-color:#d4e3fc; }
+        #shorts .shorts-slide-switches { gap:24px; margin:18px 0 6px; }
+        #shorts-create .shorts-slide-switches label { margin-bottom:8px; }
+        @media(max-width:640px) {
+            #shorts .shorts-shell { padding:18px 14px; }
+            #shorts .shorts-project-heading { align-items:flex-start; gap:12px; }
+            #shorts .shorts-project-heading h4 { font-size:19px; }
+            #shorts-project-new { white-space:nowrap; }
+            #shorts .shorts-project { padding:18px; grid-template-columns:1fr; }
+            #shorts .shorts-project .shorts-actions { grid-column:1; grid-row:auto; justify-content:flex-start; margin-top:8px; }
+            #shorts .shorts-design-tools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:10px; }
+            #shorts .shorts-design-tools .shorts-button { padding:9px 7px; font-size:12px; }
+            #shorts .shorts-topbar .shorts-step-actions { width:100%; justify-content:flex-end; gap:6px; }
+            #shorts-project-title { font-size:18px; }
+        }
+</style>
