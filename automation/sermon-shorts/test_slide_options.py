@@ -164,7 +164,7 @@ class SlideContractTests(unittest.TestCase):
 
 
 class SlideRenderTests(RenderExecutionTests):
-    def test_new_ending_left65_lighter_overlay_preserves_intro_and_manual_size(self):
+    def test_new_ending_left76_lighter_overlay_preserves_intro_and_manual_size(self):
         self.job.update(title='설교', introEnabled=True, endingTexts=['은혜를 기억한다.'],
                         endingTextAlign='left')
         info = copy.deepcopy(self.info)
@@ -173,9 +173,9 @@ class SlideRenderTests(RenderExecutionTests):
             self.encoder(command, cwd, **kwargs)
             text = (Path(cwd) / 'ending-1.ass').read_text()
             self.assertIn(r'\an4\pos(50,', text)
-            self.assertIn(r'\fs' + str(self.job.get('endingFontSizes', [65])[0]), text)
+            self.assertIn(r'\fs' + str(self.job.get('endingFontSizes', [76])[0]), text)
         result = self.run_render(info=info, encoder=encoder)
-        self.assertEqual(result['endingFontSizes'], [65])
+        self.assertEqual(result['endingFontSizes'], [76])
         self.assertEqual(result['endingTextAlign'], 'left')
         filters = self.command[self.command.index('-filter_complex') + 1]
         self.assertEqual(filters.count('black@0.58'), 1)

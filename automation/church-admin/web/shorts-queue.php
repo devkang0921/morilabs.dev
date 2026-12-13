@@ -19,6 +19,7 @@ umask(0077);
 $draftRoot = $root . '/.drafts';
 $accountDir = $draftRoot . '/' . $owner;
 if ($method === 'POST') admin_require_csrf();
+if ($action === 'reeditAutomation') admin_require_automation();
 try {
     foreach ([$draftRoot, $accountDir] as $dir) {
         if (is_link($dir) || (!is_dir($dir) && !@mkdir($dir, 0700))) throw new RuntimeException('draft directory');
@@ -59,7 +60,7 @@ try {
     $usage = $projectId ? shorts_project_usage($draftDir, $draft, $root, $owner) : ['analyses'=>[], 'designs'=>[]];
 } catch (Throwable $error) { admin_fail(409, '프로젝트의 사용 횟수를 확인하지 못했습니다. 관리자에게 문의해 주세요.'); }
 shorts_project_usage_fields($draft, $usage);
-$newActions = ['sendTelegramReview','startPreparation','cancelPreparation','finalizeDirect','requestAiDesign','applyAiDesign','downloadSource','selectAnalysis'];
+$newActions = ['rerenderCompleted','sendTelegramReview','startPreparation','cancelPreparation','finalizeDirect','requestAiDesign','applyAiDesign','downloadSource','selectAnalysis'];
 if ($method === 'POST' && in_array($action, $newActions, true) && !$explicitProject) admin_fail(422, '프로젝트를 먼저 저장해 주세요.');
 if ($explicitProject && $method === 'POST' && in_array($action, array_merge($newActions,
     ['saveDraft','analyze','finalize','finalizeDirect','legacy','resetDraft','deleteProject','retry']), true)) {
@@ -69,6 +70,15 @@ if ($explicitProject && $method === 'POST' && in_array($action, array_merge($new
         && ($draft['reviewPreparation']['requestRevision'] ?? null) === (int)$expected
         && ($draft['reviewPreparation']['id'] ?? null) === ($_POST['id'] ?? null)
         && ($draft['reviewPreparation']['requestedCandidateId'] ?? null) === ($_POST['candidateId'] ?? null);
+    if ($action === 'rerenderCompleted' && $validRevision) {
+        $receipt = $draft['rerenderReceipt'] ?? [];
+        if (($receipt['requestRevision'] ?? null) === (int)$expected
+            && ($receipt['sourceId'] ?? null) === ($_POST['id'] ?? null)
+            && shorts_job($root, $receipt['id'] ?? null, $owner)) {
+            echo json_encode(['id'=>$receipt['id'], 'reused'=>true, 'draft'=>$draft,
+                'projectRevision'=>$draft['projectRevision']], JSON_UNESCAPED_UNICODE); exit;
+        }
+    }
     if ($action === 'sendTelegramReview' && $validRevision) {
         $duplicate = ($draft['reviewPreparation']['manualReview'] ?? false) === true
             && ($draft['reviewPreparation']['requestRevision'] ?? null) === (int)$expected
@@ -203,7 +213,7 @@ if (in_array($method, ['GET','HEAD'], true) && in_array($action, ['preview','bod
 }
 if ($method !== 'POST') admin_fail(405, '허용되지 않는 요청입니다.');
 admin_require_csrf();
-if (!in_array($action, ['sendTelegramReview','startPreparation','cancelPreparation','requestAiDesign','applyAiDesign','downloadSource','selectAnalysis','saveDraft','analyze','finalize','finalizeDirect','resetDraft','legacy','bodyPreview','saveCandidateCaptions','dismiss','retry','newProject','openProject','closeProject','deleteProject','reedit','cancelProduction'], true)) admin_fail(400, '잘못된 요청입니다.');
+if (!in_array($action, ['rerenderCompleted','sendTelegramReview','startPreparation','cancelPreparation','requestAiDesign','applyAiDesign','downloadSource','selectAnalysis','saveDraft','analyze','finalize','finalizeDirect','resetDraft','legacy','bodyPreview','saveCandidateCaptions','dismiss','retry','newProject','openProject','closeProject','deleteProject','reedit','reeditAutomation','cancelProduction'], true)) admin_fail(400, '잘못된 요청입니다.');
 try {
     if (in_array($action, ['finalize','finalizeDirect'], true)
         && in_array($draft['reviewPreparation']['state'] ?? '', ['analysis','recommendation','design'], true))
@@ -360,19 +370,81 @@ try {
         http_response_code($pending ? 202 : 200);
         echo json_encode(['cleanupPending'=>$pending, 'projectId'=>$projectId]); exit;
     }
-    if ($action === 'reedit') {
-        $reviewId = $_POST['reviewId'] ?? null;
-        if (!$reeditJob && (!is_string($reviewId) || !shorts_id($reviewId))) admin_fail(422, '완성 영상을 확인해 주세요.');
-        $oldJob = $reeditJob ?? shorts_review_source_job($root, $reviewId, $owner);
-        if (!$oldJob) admin_fail(404, '보관된 원본 작업을 찾지 못했습니다.');
-        $oldId = $oldJob['id'];
-        $oldPath = $root . '/' . $oldId;
-        $retained = shorts_project_retained_completion($root, $oldId);
-        if (!$retained && (file_exists($oldPath . '/delete-request.json') || is_link($oldPath . '/delete-request.json'))) admin_fail(409, '삭제 중인 원본입니다.');
-        if (!$retained && shorts_job_state($oldPath, $oldJob)['status'] !== 'completed') admin_fail(409, '완료된 작업만 복사할 수 있습니다.');
-        $unavailable = 0;
-        $cloneHistory = shorts_project_clone_history($accountDir, $root, $owner, $oldJob, $unavailable);
-        $oldSelection = shorts_json($oldPath . '/selection.json') ?? [];
+    if ($action === 'rerenderCompleted') {
+        $sourceId = $_POST['id'] ?? null;
+        $sourceJob = shorts_job($root, $sourceId, $owner);
+        if (!$sourceJob || ($draft['id'] ?? null) !== $sourceId) admin_fail(404, '완성된 작업이 없습니다.');
+        $sourcePath = $root . '/' . $sourceId;
+        $state = shorts_job_state($sourcePath, $sourceJob);
+        if ($state['status'] !== 'completed' || file_exists($sourcePath . '/delete-request.json')
+            || is_link($sourcePath . '/delete-request.json')) admin_fail(409, '완료된 작업만 다시 제작할 수 있습니다.');
+        $selection = shorts_final_saved_selection($draft, $state, $music);
+        $fields = shorts_draft_fields($draft);
+        if (!$selection || !$fields) admin_fail(422, '저장된 장면·자막·디자인·음악을 확인해 주세요.');
+        // Consent belongs to this render only. Never duplicate a previous automatic upload.
+        $selection['autoUploadYoutube'] = false;
+        $id = bin2hex(random_bytes(16));
+        $staging = $root . '/.staging-' . $id;
+        if (!mkdir($staging, 0700)) throw new RuntimeException('staging');
+        $request = array_merge($fields, ['id'=>$id, 'owner'=>$owner, 'projectId'=>$projectId,
+            'phase'=>'analyze', 'cloneFromJobId'=>$sourceId, 'autoUploadYoutube'=>false,
+            'createdAt'=>gmdate('Y-m-d\TH:i:s\Z'), 'sourceType'=>$sourceJob['sourceType'] ?? 'youtube']);
+        if (isset($sourceJob['youtubeUrl'])) $request['youtubeUrl'] = $sourceJob['youtubeUrl'];
+        // Worker rejects selection.json on an unmaterialized clone. The existing CLI scan
+        // publishes this immutable intent only after cache cloning reaches awaiting_selection.
+        shorts_atomic($staging . '/request.json', $request);
+        shorts_atomic($staging . '/rerender-intent.json', ['selection'=>$selection, 'sourceId'=>$sourceId]);
+        shorts_project_snapshot($draftDir, $draft);
+        $draft['id'] = $id;
+        $draft['jobIds'][] = $id;
+        $draft['jobIds'] = array_values(array_unique($draft['jobIds']));
+        $draft['autoUploadYoutube'] = false;
+        $draft['step'] = 4;
+        unset($draft['aiDesign'], $draft['reviewPreparation']);
+        $draft['rerenderReceipt'] = ['id'=>$id, 'sourceId'=>$sourceId, 'requestRevision'=>(int)$_POST['projectRevision']];
+        shorts_project_save($draftDir, $draft);
+        if (!rename($staging, $root . '/' . $id)) throw new RuntimeException('publish');
+        http_response_code(202); echo json_encode(['id'=>$id, 'status'=>'queued', 'draft'=>$draft,
+            'projectRevision'=>$draft['projectRevision']], JSON_UNESCAPED_UNICODE); exit;
+    }
+    if ($action === 'reedit' || $action === 'reeditAutomation') {
+        $automation = $action === 'reeditAutomation';
+        if ($automation) {
+            $reviewId = null;
+            $oldId = $_POST['sourceId'] ?? null;
+            if (!is_string($oldId) || !preg_match('/\Aa070feed[a-f0-9]{24}\z/D', $oldId))
+                admin_fail(422, '자동 제작 영상 번호를 확인해 주세요.');
+            // Only the worker's small public-to-site projection. Never traverse the private queue.
+            $exports = $root . '/.automation-edits';
+            $oldPath = $exports . '/' . $oldId;
+            $missing = '아직 편집 자료가 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의해 주세요.';
+            if (is_link($exports) || !is_dir($exports) || is_link($oldPath) || !is_dir($oldPath)) admin_fail(409, $missing);
+            $oldJob = @shorts_json($oldPath . '/request.json');
+            $status = @shorts_json($oldPath . '/status.json');
+            $oldSelection = @shorts_json($oldPath . '/selection.json');
+            if (($oldJob['id'] ?? null) !== $oldId || ($oldJob['owner'] ?? null) !== $owner
+                || ($oldJob['phase'] ?? null) !== 'analyze' || ($oldJob['sourceType'] ?? null) !== 'youtube'
+                || !is_string($oldJob['sourceVideoId'] ?? null)
+                || shorts_youtube_url($oldJob['youtubeUrl'] ?? null) !== 'https://www.youtube.com/watch?v=' . $oldJob['sourceVideoId']
+                || ($status['id'] ?? null) !== $oldId || ($status['status'] ?? null) !== 'completed'
+                || !is_array($oldSelection['design'] ?? null) || ($oldSelection['autoUploadYoutube'] ?? null) !== false)
+                admin_fail(409, $missing);
+            $unavailable = 0;
+            $cloneHistory = [$oldId => ['batch'=>1]];
+        } else {
+            $reviewId = $_POST['reviewId'] ?? null;
+            if (!$reeditJob && (!is_string($reviewId) || !shorts_id($reviewId))) admin_fail(422, '완성 영상을 확인해 주세요.');
+            $oldJob = $reeditJob ?? shorts_review_source_job($root, $reviewId, $owner);
+            if (!$oldJob) admin_fail(404, '보관된 원본 작업을 찾지 못했습니다.');
+            $oldId = $oldJob['id'];
+            $oldPath = $root . '/' . $oldId;
+            $retained = shorts_project_retained_completion($root, $oldId);
+            if (!$retained && (file_exists($oldPath . '/delete-request.json') || is_link($oldPath . '/delete-request.json'))) admin_fail(409, '삭제 중인 원본입니다.');
+            if (!$retained && shorts_job_state($oldPath, $oldJob)['status'] !== 'completed') admin_fail(409, '완료된 작업만 복사할 수 있습니다.');
+            $unavailable = 0;
+            $cloneHistory = shorts_project_clone_history($accountDir, $root, $owner, $oldJob, $unavailable);
+            $oldSelection = shorts_json($oldPath . '/selection.json') ?? [];
+        }
         $design = $oldSelection['design'] ?? [];
         if (!is_array($design)) admin_fail(422, '저장된 디자인을 확인해 주세요.');
         // Published repairs can correct the title after the immutable parent selection.
@@ -386,7 +458,20 @@ try {
             }
         }
         unset($design['sourceType'], $design['youtubeUrl']);
-        $copy = shorts_draft_fields(array_merge($oldJob, $design));
+        $settings = array_merge($oldJob, $design);
+        // Legacy automation exports may only carry the raw YouTube title. Never
+        // normalize saved projects, overwrite a distinct design title or change the source.
+        if ($automation) {
+            $raw = $oldJob['title'] ?? $design['title'] ?? null;
+            if (is_string($raw) && preg_match('/\A([0-9]{2})([0-9]{2})([0-9]{2})\s+(\S.*)\z/us', trim($raw), $parts)
+                && checkdate((int)$parts[2], (int)$parts[3], 2000 + (int)$parts[1])) {
+                if ($settings['title'] === $raw) $settings['title'] = $parts[4];
+                if (($settings['sourcePublishedDate'] ?? '') === '') {
+                    $settings['sourcePublishedDate'] = "20{$parts[1]}-{$parts[2]}-{$parts[3]}";
+                }
+            }
+        }
+        $copy = shorts_draft_fields($settings);
         if (!$copy) admin_fail(422, '저장된 원본 설정을 확인해 주세요.');
         unset($oldSelection['bodyPreviewRevision']);
         $selection = shorts_selection($oldSelection, $music);
@@ -395,10 +480,12 @@ try {
             $oldSelection['musicId'] = 'none';
             $selection = shorts_selection($oldSelection, $music);
         }
+        if ($automation && (!$selection || count($selection['candidateIds']) !== 1)) admin_fail(409, $missing);
         if ($selection) $copy['selection'] = $selection;
         $copy['autoUploadYoutube'] = false;
         $copy['step'] = 3;
         $copy['cloneFromJobId'] = $oldId;
+        if ($automation) $copy['cloneFromAutomation'] = true;
         $copy['unavailableAnalyses'] = $unavailable;
         $copy['sourceUploaded'] = ($copy['sourceType'] ?? '') === 'upload';
         $copy = shorts_project_create($accountDir, $copy, $root, $owner);
@@ -426,6 +513,10 @@ try {
             $request = array_merge(shorts_draft_fields($snapshot), ['id'=>$cloneId, 'owner'=>$owner,
                 'projectId'=>$copy['projectId'], 'phase'=>'analyze', 'cloneFromJobId'=>$sourceId,
                 'analysisBatch'=>$entry['batch'], 'autoUploadYoutube'=>false]);
+            if ($automation) {
+                $request['cloneFromAutomation'] = true;
+                $snapshot['cloneFromAutomation'] = true;
+            }
             shorts_atomic($staging . '/request.json', $request);
             shorts_project_snapshot($copyPath, $snapshot);
             $publications[$staging] = $root . '/' . $cloneId;
@@ -648,7 +739,7 @@ try {
                 'introFontSize'=>$draft['introFontSize'] ?? 90,
                 'introBackgroundId'=>$draft['introBackgroundId'] ?? null,
                 'endingFontIds'=>$draft['endingFontIds'] ?? array_fill(0, count($draft['endingTexts']), null),
-                'endingFontSizes'=>$draft['endingFontSizes'] ?? array_fill(0, count($draft['endingTexts']), 65),
+                'endingFontSizes'=>$draft['endingFontSizes'] ?? array_fill(0, count($draft['endingTexts']), 76),
                 'endingTextAlign'=>$draft['endingTextAlign'] ?? 'center',
                 'introDurationSeconds'=>$draft['introDurationSeconds'] ?? shorts_default_slide_duration(true, $draft['introTransition'] ?? $draft['transitionEffect'] ?? 'none'),
                 'endingDurationSeconds'=>$draft['endingDurationSeconds'] ?? shorts_default_slide_duration(false, $draft['transitionEffect'] ?? 'none'),
@@ -703,6 +794,9 @@ try {
     if (!$job || ($draft['id'] ?? null) !== $id) admin_fail(404, '제작 요청이 없습니다.');
     $path = $root . '/' . $id;
     $state = shorts_job_state($path, $job);
+    if ($state['rerenderPending']) {
+        echo json_encode(['id'=>$id, 'status'=>'queued', 'reused'=>true]); exit;
+    }
     if (count($selection['candidateIds']) !== 1) admin_fail(422, '새 제작은 장면 하나만 선택해 주세요.');
     $candidateIndex = array_search($selection['candidateIds'][0], array_column($state['candidates'], 'id'), true);
     if ($candidateIndex === false || ($selection['captionsRevision'] ?? 0) !== $state['candidates'][$candidateIndex]['captionsRevision'])

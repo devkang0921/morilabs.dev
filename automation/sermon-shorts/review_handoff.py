@@ -21,7 +21,8 @@ RETENTION = timedelta(days=7)  # Incomplete temporary files only; never complete
 MAX_COMPLETED = 20
 # Reserved autonomous jobs have a separate controller and history-only retention.
 # Never include them in manual latest-20 eviction or incomplete-video cleanup.
-AUTOMATION_ID = re.compile(r'auto-[0-9a-f]{24}-(?:source|analysis)\Z')
+TELEGRAM_JOB = re.compile(r'a070feed[0-9a-f]{24}\Z')
+AUTOMATION_ID = re.compile(r'(?:auto-[0-9a-f]{24}-(?:source|analysis)|a070feed[0-9a-f]{24})\Z')
 MAX_VIDEO = 1024 * 1024 * 1024
 ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,95}\Z')
 

@@ -55,7 +55,8 @@ with the same widened 980px ending wrap area. Intro and timed-body caption
 wrapping retain their previous widths.
 
 `endingTextAlign` accepts `left|center`; missing legacy alignment remains center.
-Explicit new/AI drafts use left alignment (ASS an4 at x50), default body65, and
+Automatic slides store body size 76 after repaging (short heading 95).
+Explicit new/AI drafts use left alignment (ASS an4 at x50), default body76, and
 `nanum-barun-gothic`. Explicit saved sizes/fonts/backgrounds stay authoritative;
 PHP's guarded `resetEndingStyle` is the only reset path. New AI cards share one
 background. Endings use black overlay **0.45**; intro remains **0.58**. New AI body

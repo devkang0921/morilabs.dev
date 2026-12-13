@@ -62,7 +62,7 @@ check($ready['state'] === 'ready' && $readyDraft['reviewPreparation']['state'] =
     && $readyDraft['endingTexts'] === $prepResult['endingTexts'], 'durable applied readiness without browser polling');
 check(array_keys($ready) === ['state','projectId','id','title','preparationId'], 'receipt has safe state/identity/title only');
 check($readyDraft['selection']['musicVolume'] == 0 && $readyDraft['selection']['speed'] === $aiDraft['selection']['speed']
-    && $readyDraft['introDurationSeconds'] === 7 && $readyDraft['endingFontSizes'] === [72,65]
+    && $readyDraft['introDurationSeconds'] === 7 && $readyDraft['endingFontSizes'] === [72,76]
     && $readyDraft['endingBackgroundIds'] === ['forest','sky'], 'manual volume/fonts/timing/background preserved');
 check($readyDraft['endingTextAlign'] === 'left' && $readyDraft['autoUploadYoutube'] === false
     && !isset($readyDraft['selection']['bodyPreviewRevision']) && !isset($readyNodes[$jobPath.'/selection.json']),
@@ -107,9 +107,9 @@ check(str_contains($out,'|STATUS=202') && $current['draft']['reviewPreparation']
 $currentIdentity = array_merge($prepIdentity,['preparationId'=>$current['draft']['reviewPreparation']['preparationId']]);
 [$receipt,$currentNodes] = $runPreparationBridge($completePreparation($currentNodes,$current['draft']),'apply',$currentIdentity);
 $currentDraft = json_decode($currentNodes[$aiPath.'/draft.json']['data'],true);
-check($receipt['state'] === 'ready' && $currentDraft['endingFontSizes'] === [65,65]
+check($receipt['state'] === 'ready' && $currentDraft['endingFontSizes'] === [76,76]
     && $currentDraft['endingBackgroundIds'] === ['sky','sky']
-    && $currentDraft['endingFontIds'] === ['nanum-barun-gothic','nanum-barun-gothic'], 'guarded explicit regeneration applies uniform65 common background and Barun Gothic');
+    && $currentDraft['endingFontIds'] === ['nanum-barun-gothic','nanum-barun-gothic'], 'guarded explicit regeneration applies uniform76 common background and Barun Gothic');
 
 foreach (['edit','captions','cancel','delete','source','failure','quota','replacement'] as $case) {
     $fixture = $prepNodes;
@@ -161,4 +161,58 @@ $overlong[$jobPath.'/ai-design/'.$prepIdentity['preparationId'].'/status.json'][
 [$receipt,$overlong] = $runPreparationBridge($overlong,'apply',$prepIdentity);
 check($receipt['state'] === 'failed' && json_decode($overlong[$aiPath.'/draft.json']['data'],true)['endingTexts'] === $aiDraft['endingTexts'],
     'post-spacing300 limit fails safely without truncation or false ready');
+// Completed STEP04 rerenders current saved settings, never the immutable old selection.
+$rerenderNodes = $aiBase;
+// Disabled endings remain in the persisted storyboard; playback omits them.
+$rerenderDraft = $aiDraft;
+$rerenderDraft['storyboardOrder'] = ['body'];
+foreach (array_keys($rerenderDraft['endingTexts']) as $index) {
+    $rerenderDraft['storyboardOrder'][] = 'ending-' . $index;
+}
+$rerenderNodes[$aiPath.'/draft.json']['data'] = json_encode($rerenderDraft);
+$rerenderState = json_decode($rerenderNodes[$jobPath.'/status.json']['data'],true);
+$rerenderState['status'] = 'completed';
+$rerenderNodes[$jobPath.'/status.json']['data'] = json_encode($rerenderState);
+$rerenderNodes[$jobPath.'/selection.json'] = ['mode'=>0100600,'data'=>'{"old":"immutable"}'];
+$rerenderPost = ['action'=>'rerenderCompleted','csrf'=>'abc','projectId'=>$aiProject,
+    'projectRevision'=>(string)$aiDraft['projectRevision'],'id'=>$jobId];
+foreach ([[['csrf'=>'wrong'],403,true], [['id'=>'../bad'],404,true], [['id'=>null],404,true],
+    [['projectRevision'=>'999'],409,true], [['projectRevision'=>null],409,true], [[],401,false]] as [$patch,$status,$login]) {
+    [$out,$after] = $runLifecycle($rerenderNodes,array_merge($rerenderPost,$patch),$login,'full',$aiSession);
+    check(str_contains($out,'|STATUS='.$status) && $after === $rerenderNodes, 'rerender rejected input/auth '.$status);
+}
+foreach ([null, ['candidateIds'=>['unknown']], ['candidateIds'=>['1'],'speed'=>99]] as $invalidSelection) {
+    $invalidNodes = $rerenderNodes;
+    $invalidDraft = $aiDraft; $invalidDraft['selection'] = $invalidSelection;
+    $invalidNodes[$aiPath.'/draft.json']['data'] = json_encode($invalidDraft);
+    [$out,$after] = $runLifecycle($invalidNodes,$rerenderPost,true,'full',$aiSession);
+    check(str_contains($out,'|STATUS=422') && $after === $invalidNodes, 'rerender missing/invalid saved selection rejected');
+}
+[$out,$rerendered,$rerenderResult] = $runLifecycle($rerenderNodes,$rerenderPost,true,'full',$aiSession);
+check(str_contains($out,'|STATUS=202'), 'completed rerender accepts current saved selection: '.$out);
+$rerenderId = $rerenderResult['id']; $rerenderPath = 'fixture://queue/'.$rerenderId;
+$intent = json_decode($rerendered[$rerenderPath.'/rerender-intent.json']['data'],true);
+$request = json_decode($rerendered[$rerenderPath.'/request.json']['data'],true);
+check($rerenderId !== $jobId && $request['cloneFromJobId'] === $jobId && !$request['autoUploadYoutube'], 'rerender cache clone no duplicate upload');
+check($intent['selection']['design']['title'] === $aiDraft['title'] && !$intent['selection']['autoUploadYoutube'], 'rerender authoritative current design');
+check(!isset($rerendered[$rerenderPath.'/selection.json']), 'initial clone cannot contain frozen selection');
+[$out,$duplicate,$duplicateResult] = $runLifecycle($rerendered,$rerenderPost,true,'full',$aiSession);
+check($duplicateResult['id'] === $rerenderId && $duplicate === $rerendered, 'rerender duplicate idempotent');
+[$scan,$waiting] = $runPreparationBridge($rerendered,'scan');
+check($waiting === $rerendered, 'bridge waits for clone materialization');
+$rerenderState['status'] = 'awaiting_selection';
+$rerendered[$rerenderPath.'/status.json'] = ['mode'=>0100600,'data'=>json_encode($rerenderState)];
+foreach ($rerenderState['candidates'] as $candidate) {
+    $rerendered[$rerenderPath.'/'.$candidate['previewFile']] = $aiBase[$jobPath.'/'.$candidate['previewFile']];
+}
+$canceledRerender = $rerendered;
+$canceledRerender[$rerenderPath.'/delete-request.json'] = ['mode'=>0100600,'data'=>json_encode(['id'=>$rerenderId,'deleteOutputs'=>true])];
+[$scan,$after] = $runPreparationBridge($canceledRerender,'scan');
+check(!isset($after[$rerenderPath.'/selection.json']), 'cancelled rerender never finalizes');
+[$scan,$published] = $runPreparationBridge($rerendered,'scan');
+check(json_decode($published[$rerenderPath.'/selection.json']['data'] ?? 'null',true) === $intent['selection'], 'browser closed bridge publishes exact explicit final selection');
+check($published[$jobPath.'/selection.json'] === $rerenderNodes[$jobPath.'/selection.json'], 'rerender preserves immutable old selection');
+[$scan,$duplicate] = $runPreparationBridge($published,'scan');
+check($duplicate === $published, 'bridge duplicate selection publication idempotent');
+echo "PASS rerender: current settings, auth/CSRF, missing/invalid/stale, duplicate, cache-only, browser-closed two-phase finalization, old selection preserved\n";
 echo "PASS preparation: explicit opt-in/auth, browser-closed reserve/apply, ONE recommendation, manual final gate, duplicate retry, quota5, all-caption/edit/source/delete/cancel guards, failure, persistence, style reset, Barun default, idempotent sentence spacing and300 limit\n";

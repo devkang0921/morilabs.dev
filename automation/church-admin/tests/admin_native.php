@@ -212,6 +212,54 @@ foreach ($cases as [$login, $expired, $method, $get, $range, $status, $expected]
     check($exit === 0 && $err === '' && str_contains($out, '|STATUS=' . $status)
         && ($expected === null || str_contains($out, $expected)), 'actual review endpoint ' . json_encode($get) . ' ' . $status . ' ' . $err);
 }
+// Exercise all three public routes against one capability, without an admin session.
+$publicEndpoint = preg_replace('/^require __DIR__ .*;$/m', '', $sources['shorts-public.php']);
+$publicId = 'a070feed' . str_repeat('a', 24);
+$publicKey = str_repeat('b', 48);
+$publicDir = 'fixture://review/' . $publicId;
+$publicNodes = [
+    'fixture://review'=>['mode'=>0040700], $publicDir=>['mode'=>0040700],
+    "$publicDir/review.json"=>['mode'=>0100600,'data'=>json_encode(['id'=>$publicId,'title'=>'private-title',
+        'completedAt'=>'2025-01-01T00:00:00Z'])],
+    "$publicDir/public-video.json"=>['mode'=>0100600,'data'=>json_encode(['token'=>$publicKey,'sha256'=>hash('sha256','0123456789')])],
+    "$publicDir/preview.mp4"=>['mode'=>0100600,'data'=>'0123456789'],
+];
+foreach ([
+    [[], 'GET', null, 200, null],
+    [[], 'HEAD', null, 200, ''],
+    [[], 'POST', null, 404, ''],
+    [['stream'=>'1'], 'GET', 'bytes=2-5', 206, '2345'],
+    [['stream'=>'1'], 'GET', 'bytes=20-', 416, ''],
+    [['stream'=>'1'], 'HEAD', 'bytes=-3', 206, ''],
+    [['download'=>'1'], 'GET', null, 200, '0123456789'],
+    [['key'=>str_repeat('c',48)], 'GET', null, 404, ''],
+    [['stream'=>'1','key'=>''], 'GET', null, 404, ''],
+    [['download'=>'1','key'=>[]], 'GET', null, 404, ''],
+    [[], 'GET', null, 404, '', 'tamper'],
+    [['stream'=>'1'], 'GET', null, 404, '', 'deleted'],
+    [['download'=>'1'], 'GET', null, 404, '', 'hardlink'],
+] as $case) {
+    [$params, $method, $range, $status, $body] = $case;
+    $nodes = $publicNodes;
+    if (($case[5] ?? '') === 'tamper') $nodes["$publicDir/preview.mp4"]['data'] = 'other';
+    if (($case[5] ?? '') === 'deleted') $nodes['fixture://review/.deleted-' . $publicId] = ['mode'=>0100600];
+    if (($case[5] ?? '') === 'hardlink') $nodes["$publicDir/preview.mp4"]['nlink'] = 2;
+    $code = $library . substr($sources['_memory_fs.php'], 5)
+        . 'AdminMemoryFiles::$nodes=' . var_export($nodes,true) . ';'
+        . '$_SERVER=' . var_export(['REQUEST_METHOD'=>$method,'HTTP_RANGE'=>$range],true) . ';'
+        . '$_GET=' . var_export($params + ['id'=>$publicId,'key'=>$publicKey],true) . ';'
+        . 'register_shutdown_function(function(){echo "|STATUS=" . (http_response_code() ?: 200);});'
+        . substr($publicEndpoint,5);
+    [$exit, $out, $err] = subprocess($code);
+    check($exit === 0 && $err === '' && str_ends_with($out, '|STATUS=' . $status)
+        && ($body === null || $out === $body . '|STATUS=' . $status), 'public route ' . json_encode($case) . ' ' . $err);
+    if ($body === null) {
+        $query = '?id=' . $publicId . '&amp;key=' . $publicKey;
+        check(str_contains($out, '<video controls playsinline preload="metadata" src="' . $query . '&amp;stream=1"')
+            && str_contains($out, 'href="' . $query . '&amp;download=1" download')
+            && !preg_match('/autoplay|private-title|<script/i', $out), 'private public player markup');
+    }
+}
 $latestEndpoint = preg_replace('/^require __DIR__ .*;$/m', '', $sources['shorts-latest.php']);
 $latestLibrary = substr($sources['shorts-latest-lib.php'], 5);
 $latestLibrary = substr($latestLibrary, 0, strpos($latestLibrary, 'function shorts_fetch_latest_feed'));
@@ -243,6 +291,10 @@ foreach ([
     [true, ['action'=>'insert'], [], 403],
     [true, ['action'=>'insert','csrf'=>'wrong'], [], 403],
     [true, ['action'=>'unknown','csrf'=>'abc'], [], 400],
+    [false, ['action'=>'page_images_load'], [], 401],
+    [false, ['action'=>'page_images_save'], [], 401],
+    [true, ['action'=>'page_images_save','csrf'=>'wrong'], [], 403],
+    [true, ['action'=>'insert','csrf'=>'abc'], [], 409],
     [true, ['action'=>'insert','csrf'=>'abc'], ['bad'=>['error'=>UPLOAD_ERR_INI_SIZE]], 422],
     [true, ['action'=>'insert','csrf'=>'abc','notice_content'=>[]], [], 422],
     [true, ['action'=>'insert','csrf'=>'abc','notice_content'=>'null'], [], 422],
@@ -255,7 +307,7 @@ foreach ([
     [$exit, $out, $err] = subprocess($code);
     check($exit === 0 && $err === '' && str_contains($out, '|STATUS=' . $status), 'actual AJAX guard ' . $post['action'] . ' ' . $status . ' ' . $err);
 }
-foreach (['insert', 'matchedData', 'get_visitor_stats'] as $action) {
+foreach (['insert', 'matchedData', 'get_visitor_stats', 'page_images_load', 'page_images_save'] as $action) {
     $shortsSession = str_replace('admin_role|s:4:"full";', 'admin_role|s:6:"shorts";', $memorySession);
     $code = $sources['admin-auth.php'] . substr($sources['_memory_fs.php'], 5)
         . "\n" . '$testLogin=true;$testExpired=false;'
@@ -264,6 +316,7 @@ foreach (['insert', 'matchedData', 'get_visitor_stats'] as $action) {
     [$exit, $out, $err] = subprocess($code);
     check($exit === 0 && $err === '' && str_contains($out, '|STATUS=403'), 'shorts role denied AJAX ' . $action);
 }
+eval(substr($sources['_page_images_native.php'], 5));
 eval(substr($sources['_latest30_native.php'], 5));
 eval(substr($sources['_wizard_native.php'], 5));
 eval(substr($sources['_music_native.php'], 5));

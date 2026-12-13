@@ -146,6 +146,7 @@ class EndingTitleTests(unittest.TestCase):
                         self.assertEqual(text.count(r'\b1}'), 1)
 
     def test_geometry_gap_safe_bounds_and_ass_escape(self):
+        self.assertEqual([row['size'] for row in ending_layout('제목', '본문')], [95, 76])
         lines = ending_layout('제목', '본문', 54)
         self.assertEqual([line['bold'] for line in lines], [True, False])
         self.assertEqual([line['size'] for line in lines], [68, 54])
@@ -173,7 +174,7 @@ class EndingTitleTests(unittest.TestCase):
             ass = path.read_text()
             self.assertEqual(ass.count('Dialogue:'), 3)
             self.assertNotIn(r'\b1}', ass)
-            self.assertIn(r'\pos(540,960.00)\fs54\b0}', ass)
+            self.assertIn(r'\pos(540,960.00)\fs76\b0}', ass)
 
 
 if __name__ == '__main__':

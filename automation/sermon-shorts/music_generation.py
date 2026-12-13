@@ -109,8 +109,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # Never forward the API credential to a redirect destination.
 
 
-def _request_audio(key):
-    payload = {'model': MODEL, 'messages': [{'role': 'user', 'content': PROMPT}],
+def _request_audio(key, prompt=PROMPT):
+    payload = {'model': MODEL, 'messages': [{'role': 'user', 'content': prompt}],
                'modalities': ['text', 'audio'], 'audio': {'format': 'wav'}, 'stream': True,
                'provider': {'only': ['google-ai-studio'], 'allow_fallbacks': False}}
     request = urllib.request.Request(ENDPOINT, data=json.dumps(payload).encode(), headers={
@@ -291,7 +291,15 @@ def _native_verify(source, stage, existing):
         decoded.unlink(missing_ok=True)
 
 
-def generate_track(root, operation, publish, revision, progress=None):
+def generate_track(root, operation, publish, revision, progress=None, *, arrangement=None):
+    prompt = PROMPT
+    if arrangement is not None:
+        prompt = ('Compose an original 120 second instrumental underscore for a Korean sermon. '
+                  'Warm, restrained, modern, gently hopeful, neither cheerful nor mournful. '
+                  'Sparse melody and steady dynamics behind speech. No vocals, humming, choir, '
+                  'spoken words, lyrics, heavy drums, dramatic changes or artist imitation. '
+                  'Soft beginning and ending. ' + arrangement)
+    prompt_hash = hashlib.sha256(prompt.encode()).hexdigest()
     from music_maintenance import read, write
     if not isinstance(revision, str) or not re.fullmatch(r'[a-f0-9]{32}', revision):
         raise GenerationError('잘못된 음악 생성 요청입니다.')
@@ -317,13 +325,13 @@ def generate_track(root, operation, publish, revision, progress=None):
             raise GenerationError('OpenRouter 음악 생성 키, FFmpeg 또는 관리자 활성화 설정이 없습니다.')
         key = credentials('openrouter')[2]
         receipt = {'version': 1, 'revision': revision, 'state': 'attempted', 'model': MODEL,
-                   'promptSha256': PROMPT_HASH, 'attemptedAt': time.time(), 'attempts': 1}
+                   'promptSha256': prompt_hash, 'attemptedAt': time.time(), 'attempts': 1}
         # This durable, exclusive write precedes the only possible paid request.
         _durable(receipt_path, receipt, exclusive=True)
         if progress:
             progress({'phase': 'generating', 'attempted': 1, 'planned': 1, 'added': 0})
         try:
-            audio, provider_id = _request_audio(key)
+            audio, provider_id = (_request_audio(key, prompt) if arrangement else _request_audio(key))
             _write_bytes(stage / (identity + '.wav'), audio)
             receipt.update(state='received', providerRequestId=provider_id,
                            audioSha256=hashlib.sha256(audio).hexdigest())
@@ -340,7 +348,7 @@ def generate_track(root, operation, publish, revision, progress=None):
             # The pre-call receipt intentionally remains: even timeout/error cannot replay it.
             raise GenerationError('음악 생성 결과를 저장하지 못했습니다. 과금 가능성이 있어 자동 재시도하지 않습니다.') from None
     if (not isinstance(receipt, dict) or receipt.get('revision') != revision or receipt.get('model') != MODEL or
-            receipt.get('promptSha256') != PROMPT_HASH or receipt.get('attempts') != 1):
+            receipt.get('promptSha256') != prompt_hash or receipt.get('attempts') != 1):
         raise GenerationError('음악 생성 기록이 요청과 일치하지 않습니다.')
     if receipt.get('state') == 'unsupported':
         _recover_mp3(stage, identity, receipt)
@@ -354,7 +362,7 @@ def generate_track(root, operation, publish, revision, progress=None):
             raise GenerationError('생성 음악 응답 파일을 검증하지 못했습니다.')
         measured = _native_verify(source, stage, report.get('verified', {}))
         provenance = {'type': 'ai-generated', 'provider': 'openrouter', 'model': MODEL,
-                      'revision': revision, 'promptSha256': PROMPT_HASH, 'termsUrls': TERMS_URLS}
+                      'revision': revision, 'promptSha256': prompt_hash, 'termsUrls': TERMS_URLS}
         evidence = ('<!doctype html><meta charset="utf-8"><title>AI music provenance</title>'
                     '<h1>OpenRouter / Google Lyria generated music</h1>'
                     '<p>Provider terms apply. Not CC0; not a copyright-clearance guarantee. '
@@ -362,7 +370,7 @@ def generate_track(root, operation, publish, revision, progress=None):
                     html.escape(json.dumps({'provenance': provenance,
                                             'providerRequestId': receipt.get('providerRequestId'),
                                             'audioSha256': receipt['audioSha256'],
-                                            'prompt': PROMPT}, ensure_ascii=False, indent=2)) + '</pre>').encode()
+                                            'prompt': prompt}, ensure_ascii=False, indent=2)) + '</pre>').encode()
         evidence_path = stage / (identity + '.license.html')
         if evidence_path.exists():
             if evidence_path.is_symlink() or evidence_path.read_bytes() != evidence:
@@ -377,6 +385,9 @@ def generate_track(root, operation, publish, revision, progress=None):
                'licenseEvidenceSha256': hashlib.sha256(evidence).hexdigest(),
                'sha256': receipt['audioSha256'], 'provenance': provenance,
                'durationSeconds': measured['durationSeconds'], 'loudnessDb': measured['loudnessDb']}
+        if arrangement:
+            row.update(label='AI · Sermon Piano ' + revision[:8], description=arrangement,
+                       mood='warm reflective hopeful')
         receipt.update(state='verified', track=row, measured=measured)
         _durable(receipt_path, receipt)
     row, measured = receipt.get('track'), receipt.get('measured')

@@ -64,10 +64,24 @@ def validate_request(record, job_id):
     if 'requestPhase' in record:
         from source_analysis import validate_phase
         manifest.update(validate_phase(record, job_id))
+    from review_handoff import AUTOMATION_ID, TELEGRAM_JOB
+    if 'cloneFromAutomation' in record:
+        from automation_pipeline import SHARED_OWNER
+        if (record['cloneFromAutomation'] is not True or 'projectId' not in manifest or
+                record.get('owner') != SHARED_OWNER or
+                not isinstance(record.get('cloneFromJobId'), str) or
+                not TELEGRAM_JOB.fullmatch(record['cloneFromJobId']) or
+                not PROJECT.fullmatch(job_id) or AUTOMATION_ID.fullmatch(job_id) or
+                'sourceJobId' in record or 'requestPhase' in record or
+                type(record.get('analysisBatch', 1)) is not int or record.get('analysisBatch', 1) != 1 or
+                record.get('autoUploadYoutube', False) is not False):
+            raise ValueError('Invalid automation clone')
+        manifest['cloneFromAutomation'] = True
     if 'cloneFromJobId' in record:
         source_id = record['cloneFromJobId']
         if (phase != 'analyze' or not isinstance(source_id, str) or not ID.fullmatch(source_id) or
-                source_id == job_id or 'projectId' not in manifest):
+                source_id == job_id or 'projectId' not in manifest or
+                (AUTOMATION_ID.fullmatch(source_id) and not record.get('cloneFromAutomation'))):
             raise ValueError('Invalid clone request')
         manifest.update(phase='analyze', sourceType='upload', cloneFromJobId=source_id)
         return manifest  # Independent cached source; never download the old URL.
@@ -290,13 +304,15 @@ def completed_result(local, job_id, review_path):
 
 
 def process_queue(queue=QUEUE, jobs_path=JOBS, render_uid=None, render_gid=None,
-                  site_uid=None, site_gid=None, runner=None, review_path=REVIEW, pipeline_runner=None):
+                  site_uid=None, site_gid=None, runner=None, review_path=REVIEW, pipeline_runner=None, telegram_jobs=None,
+                  automation_root=None, private_automation=False):
     """Dismiss expired completions, then process at most one sequential job."""
     runner = run_bounded if runner is None else runner
     render_uid = os.getuid() if render_uid is None else render_uid
     render_gid = os.getgid() if render_gid is None else render_gid
     site_uid = os.getuid() if site_uid is None else site_uid
     site_gid = os.getgid() if site_gid is None else site_gid
+    from review_handoff import AUTOMATION_ID
     queue_fd = open_dir(queue)
     jobs = None
     errors = []
@@ -304,13 +320,15 @@ def process_queue(queue=QUEUE, jobs_path=JOBS, render_uid=None, render_gid=None,
         fcntl.flock(queue_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         from pipeline_queue import capabilities, process_analysis, run_pipeline
         pipeline_runner = run_pipeline if pipeline_runner is None else pipeline_runner
-        capabilities(queue_fd, site_uid, site_gid)
+        if telegram_jobs is None:
+            capabilities(queue_fd, site_uid, site_gid)
         jobs = open_dir(jobs_path)
         from project_lifecycle import (clone_project, delete_project, deletion_pending,
                                        guard, prepare_clone, stopping)
         # Cleanup has priority over starting another expensive analysis.
         for job_id in sorted(os.listdir(queue_fd)):
-            if not ID.fullmatch(job_id):
+            if (not ID.fullmatch(job_id) or (telegram_jobs is not None and job_id not in telegram_jobs) or
+                    (telegram_jobs is None and AUTOMATION_ID.fullmatch(job_id) and not private_automation)):
                 continue
             pending = None
             try:
@@ -324,7 +342,8 @@ def process_queue(queue=QUEUE, jobs_path=JOBS, render_uid=None, render_gid=None,
                     os.close(pending)
         errors.extend(dismiss_expired(queue_fd, site_uid, site_gid))
         for job_id in sorted(os.listdir(queue_fd)):
-            if not ID.fullmatch(job_id):
+            if (not ID.fullmatch(job_id) or (telegram_jobs is not None and job_id not in telegram_jobs) or
+                    (telegram_jobs is None and AUTOMATION_ID.fullmatch(job_id) and not private_automation)):
                 continue
             request_dir = None
             try:
@@ -336,6 +355,8 @@ def process_queue(queue=QUEUE, jobs_path=JOBS, render_uid=None, render_gid=None,
                     if not isinstance(state, dict) or state.get('id', job_id) != job_id:
                         raise ValueError('Invalid queue status')
                     if state.get('status') == 'completed':
+                        if telegram_jobs is not None:
+                            continue
                         # Terminal render success does not imply terminal upload success.
                         # OAuth/upload failures must never replace completed render status.
                         upload_local = None
@@ -370,11 +391,17 @@ def process_queue(queue=QUEUE, jobs_path=JOBS, render_uid=None, render_gid=None,
                 request = read_json(request_dir, 'request.json')
                 manifest = validate_request(request, job_id)
                 if manifest.get('requestPhase') == 'analysis':
+                    if not private_automation and AUTOMATION_ID.fullmatch(manifest['sourceJobId']):
+                        raise ValueError('Reserved automation source')
                     from source_analysis import guard_source_request
                     guard_source_request(queue_fd, request)
                 # Tests may use isolated roots; production remains fixed-path.
                 manifest['clip']['source'] = str(Path(jobs_path) / job_id / 'source')
-                if 'cloneFromJobId' in request:
+                if request.get('cloneFromAutomation'):
+                    from automation_edits import clone_completed
+                    clone_completed(request_dir, jobs, job_id, request, manifest,
+                                    render_uid, render_gid, automation_root)
+                elif 'cloneFromJobId' in request:
                     clone_project(queue_fd, request_dir, jobs, job_id, request, manifest,
                                   render_uid, render_gid)
                 else:

@@ -62,7 +62,7 @@ or its existing credential-based default):
 | OpenRouter | `openai/gpt-4.1` | `OPENROUTER_DESIGN_MODEL` |
 | Direct OpenAI | `gpt-4.1` | `OPENAI_DESIGN_MODEL` |
 
-Selection remains `openai/gpt-4.1-mini` / `gpt-4.1-mini`; transcription remains
+Selection defaults to `openai/gpt-4.1` / `gpt-4.1-mini`; transcription remains
 `openai/whisper-large-v3` / `whisper-1`. Existing overrides are unchanged. The
 existing optional systemd `EnvironmentFile=-/etc/sermon-shorts/ai.env` is reused.
 This change does not edit that file, install credentials, or require a key for

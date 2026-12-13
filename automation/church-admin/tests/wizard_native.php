@@ -98,7 +98,8 @@ check(shorts_draft_fields($fields)['fontId'] === 'nanum-gothic', 'default font')
 check(shorts_draft_fields($fields)['endingBackgroundIds'] === [null,null], 'default inherited backgrounds');
 $defaults = shorts_draft_fields($fields);
 check($defaults['introFontId'] === null && $defaults['introBackgroundId'] === null && $defaults['introFontSize'] === 90, 'legacy intro style defaults');
-check($defaults['endingFontIds'] === [null,null] && $defaults['endingFontSizes'] === [65,65], 'new unspecified ending size defaults');
+check($defaults['endingFontIds'] === [null,null] && $defaults['endingFontSizes'] === [76,76], 'new unspecified ending size defaults');
+check(shorts_draft_fields(array_merge($fields, ['endingFontSizes'=>[65,54]]))['endingFontSizes'] === [65,54], 'saved ending sizes unchanged');
 check($defaults['endingTextAlign'] === 'center', 'legacy missing alignment stays centered');
 check(shorts_draft_fields(array_merge($fields, ['endingTextAlign'=>'left']))['endingTextAlign'] === 'left', 'left alignment persists');
 check(shorts_draft_fields(array_merge($fields, ['endingTextAlign'=>'invalid'])) === null, 'invalid alignment rejected');
@@ -460,7 +461,7 @@ foreach (['upload','youtube','missing-ai','selection-conflict','not-ready'] as $
         check($request['introEnabled'] === ($scenario==='youtube'), 'intro immutable snapshot '.$scenario);
         check($request['introFontSize'] === ($scenario==='youtube' ? 110 : 90), 'immutable intro size');
         check($request['introFontId'] === ($scenario==='youtube' ? 'nanum-myeongjo' : null), 'immutable intro font');
-        check($request['endingFontSizes'] === array_fill(0,count($snapshot['endingTexts']), $scenario==='youtube' ? 72 : 65), 'immutable ending sizes');
+        check($request['endingFontSizes'] === array_fill(0,count($snapshot['endingTexts']), $scenario==='youtube' ? 72 : 76), 'immutable ending sizes');
     }
 }
 // Inspect persisted state after real terminating save/finalize endpoint code executes.
@@ -496,7 +497,7 @@ foreach ([null, 0, 1, '', '0', '1', 'yes', [], new stdClass()] as $invalidEnding
 // Queue lifecycle: real endpoint + in-memory persisted files, including retry replay.
 $runLifecycle = function ($nodes, $post = [], $login = true, $role = 'full', $state = [], $get = []) use ($sources, $queueLibrary, $memorySession, $queueEndpoint) {
     $endpoint = str_replace('admin_start();', 'admin_start();$_SESSION=array_merge($_SESSION,'.var_export($state,true).');', $queueEndpoint);
-    $session = $role === 'full' ? $memorySession : str_replace('admin_role|s:4:"full";', 'admin_role|s:6:"shorts";', $memorySession);
+    $session = $role === 'full' ? $memorySession : str_replace('admin_role|s:4:"full";', 'admin_role|s:'.strlen($role).':"'.$role.'";', $memorySession);
     $code = $sources['admin-auth.php'] . substr($sources['shorts-settings-lib.php'], 5)
         . substr(str_replace("'/home/xn--9d0b27ilqohhkr7l/shorts-review'", "'fixture://review'", $sources['shorts-lib.php']), 5)
         . substr($queueLibrary, 5) . substr($sources['_memory_fs.php'], 5)

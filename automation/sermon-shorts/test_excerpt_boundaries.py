@@ -17,6 +17,18 @@ class ExcerptBoundaryTests(unittest.TestCase):
         return {'output': [{'type': 'message', 'content': [
             {'type': 'output_text', 'text': json.dumps({'candidates': items})}]}]}
 
+    def test_automatic_speed_filters_windows_before_ai(self):
+        segments = [{'start': i * 10, 'end': i * 10 + 10, 'text': '문장입니다.'} for i in range(30)]
+        choices = [dict(startSeconds=i * 100, durationSeconds=80) for i in range(3)]
+        with tempfile.TemporaryDirectory() as d, patch('ai_provider.request', return_value=self.response(choices)) as api:
+            ai.choose(segments, 300, Path(d), lambda *_: None, automatic_speed=1.2)
+            allowed = json.loads(json.loads(api.call_args.args[1])['input'])['allowedExcerptWindows']
+            self.assertEqual({w['durationSeconds'] for w in allowed}, {80, 90, 100})
+        with tempfile.TemporaryDirectory() as d, patch('ai_provider.request') as api:
+            with self.assertRaises(ai.ProviderError):
+                ai.choose(self.transcript(), 180, Path(d), lambda *_: None, automatic_speed=1.2)
+            api.assert_not_called()
+
     def test_ai_mid_sentence_is_rejected_before_cache(self):
         items = [{'startSeconds': i * 60 + 1, 'durationSeconds': 36} for i in range(3)]
         with tempfile.TemporaryDirectory() as directory, patch(

@@ -74,6 +74,9 @@ def validate_phase(record, job_id):
     result = {'requestPhase': phase}
     if phase == 'analysis':
         result.update(sourceJobId=record['sourceJobId'], analysisBatch=record['analysisBatch'])
+        from review_handoff import AUTOMATION_ID
+        if AUTOMATION_ID.fullmatch(job_id):
+            result['automaticSpeed'] = record.get('speed', 1.2)
     return result
 
 
@@ -132,6 +135,10 @@ def ready(job, local, manifest, progress):
     if (not math.isfinite(duration) or not 108 <= duration <= MAX_DURATION or
             not any(row.get('codec_type') == 'audio' for row in info['streams'])):
         raise ValueError('Source duration/audio is not suitable for analysis')
+    if job.name.startswith('a070feed') and (duration < 181 or not any(
+            stream.get('codec_type') == 'video' and stream.get('width', 0) > stream.get('height', 0) > 0
+            for stream in info['streams'])):
+        raise ValueError('Automatic source must be a landscape sermon')
     value = dict(identity, id=job.name, durationSeconds=duration,
                  owner=manifest['owner'], projectId=manifest['projectId'])
     immutable(local, 'source.ready.json', value, os.getuid(), os.getgid())
@@ -247,6 +254,16 @@ def analyze(job, local, manifest, progress):
     from candidate_pipeline import render_candidates
     from ending_suggestions import suggest
     source_id = manifest['sourceJobId']
+    receipt = {'jobId': job.name, 'analysisBatch': manifest['analysisBatch']}
+    resume = False
+    if not exists(local, 'chosen.json') and exists(local, 'selection.submission.json'):
+        from review_handoff import TELEGRAM_JOB
+        if (not TELEGRAM_JOB.fullmatch(job.name) or not exists(local, 'selection.resume.json') or
+                exists(local, 'selection.resubmission.json') or
+                read_json(local, 'selection.resume.json') != receipt or
+                read_json(local, 'selection.submission.json') != receipt):
+            raise ValueError('Previous selection submission is ambiguous; no automatic repeat')
+        resume = True
     jobs = os.open('..', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=local)
     source = None
     try:
@@ -269,6 +286,8 @@ def analyze(job, local, manifest, progress):
         reserve(local, 'analysis', str(batch), {'jobId': job.name, 'sourceJobId': source_id,
                                                'analysisBatch': batch}, os.getuid(), os.getgid())
         duration = source_info['durationSeconds']
+        if resume and not exists(source, 'transcript.source.json'):
+            raise ValueError('Resume requires cached transcript')
         if not exists(source, 'analysis-first.json'):
             immutable(source, 'analysis-first.json', {'jobId': job.name, 'analysisBatch': batch},
                       os.getuid(), os.getgid())
@@ -296,7 +315,7 @@ def analyze(job, local, manifest, progress):
         if not exists(local, 'candidates.json'):
             from caption_correction import correct, cache_name, MAX_CACHE
             original = transcript
-            transcript = correct(original, source_job, allow_generate=True, progress=progress)
+            transcript = correct(original, source_job, allow_generate=not resume, progress=progress)
             try:
                 correction_cache = cache_name(original)
                 if exists(source, correction_cache):
@@ -309,13 +328,20 @@ def analyze(job, local, manifest, progress):
             os.close(source)
         os.close(jobs)
     if not exists(local, 'chosen.json'):
-        if exists(local, 'selection.submission.json'):
-            raise ValueError('Previous selection submission is ambiguous; no automatic repeat')
         require_configured()
         check_execution_cancelled()
-        immutable(local, 'selection.submission.json', {'jobId': job.name, 'analysisBatch': batch},
-                  os.getuid(), os.getgid())
-    chosen = choose(transcript, duration, job, progress, prior_ranges=prior)
+        name = 'selection.resubmission.json' if resume else 'selection.submission.json'
+        fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=local)
+        with os.fdopen(fd, 'w') as stream:
+            import json
+            json.dump(receipt, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.fsync(local)
+    options = {'prior_ranges': prior}
+    if 'automaticSpeed' in manifest:
+        options['automatic_speed'] = manifest['automaticSpeed']
+    chosen = choose(transcript, duration, job, progress, **options)
     # Ending AI remains explicit in STEP03; ASR correction above is internally cached.
     chosen = suggest(chosen, transcript, job, allow_generate=False)
     candidates = render_candidates(job, manifest, chosen, progress, transcript)
@@ -357,9 +383,21 @@ def execute_source(job, mode):
                      'durationSeconds': source_info['durationSeconds']})
             else:
                 analyze(job, local, manifest, progress)
-        except Exception:
+        except Exception as exc:
+            error = SAFE_FAILURE
+            detail = {}
+            if exists(local, 'selection.submission.json') and not exists(local, 'chosen.json'):
+                from ai_provider import ProviderError
+                code = 'selection_submission_uncertain'
+                if isinstance(exc, ProviderError):
+                    code = ('selection_invalid' if str(exc) == 'AI returned unusable excerpts'
+                            else 'selection_provider_failed')
+                elif isinstance(exc, OSError):
+                    code = 'selection_storage_failed'
+                detail = {'errorCode': code, 'failedStage': 'selecting_excerpts'}
+                error = 'AI 구간 선택 요청 후 결과가 저장되지 않았습니다. 중복 결제를 방지하기 위해 자동 재시도를 중단했습니다.'
             save(job / 'pipeline-state.json', {'id': job.name, 'status': 'failed',
-                 'stage': 'failed', 'progress': None, 'error': SAFE_FAILURE})
-            raise ValueError(SAFE_FAILURE) from None
+                 'stage': 'failed', 'progress': None, 'error': error, **detail})
+            raise ValueError(error) from None
     finally:
         os.close(local)

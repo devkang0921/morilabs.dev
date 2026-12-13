@@ -96,6 +96,62 @@ $review['fixture://review/'.$reviewId.'/preview.mp4'] = ['mode'=>0100600,'data'=
 $review[$jobPath.'/request.json']['data'] = json_encode(array_merge($fields,['id'=>$jobId,'owner'=>$owner,'phase'=>'analyze']));
 $review[$jobPath.'/status.json']['data'] = json_encode(['status'=>'completed','results'=>[['id'=>$reviewId]]]);
 $review[$jobPath.'/selection.json'] = ['mode'=>0100600,'data'=>json_encode(array_merge($selection,['musicVolume'=>0,'design'=>array_merge($fields,['title'=>'복사할 디자인','endingEnabled'=>false,'endingTitles'=>['복사 제목','']]),'autoUploadYoutube'=>true]))];
+// Only automation admins may import the worker's site-readable projection.
+$sourceId = 'a070feed'.str_repeat('a',24);
+$autoPost = ['action'=>'reeditAutomation','sourceId'=>$sourceId,'csrf'=>'abc'];
+$exports = 'fixture://queue/.automation-edits';
+$export = $exports.'/'.$sourceId;
+$autoFixture = $saved;
+$autoFixture[$exports] = $autoFixture[$export] = ['mode'=>0040750];
+$autoRequest = ['id'=>$sourceId,'owner'=>$owner,'phase'=>'analyze','sourceType'=>'youtube',
+    'sourceVideoId'=>'abcdefghijk','youtubeUrl'=>'https://www.youtube.com/watch?v=abcdefghijk'];
+$autoSelection = array_merge($selection,['musicVolume'=>0,'autoUploadYoutube'=>false,'captionsRevision'=>3,
+    'design'=>['title'=>'자동 말씀','backgroundId'=>'forest','introEnabled'=>false,'endingEnabled'=>true,
+        'endingTexts'=>['마침'],'endingBackgroundIds'=>['sky'],'endingTitles'=>['은혜']]]);
+foreach (['request'=>$autoRequest,'status'=>['id'=>$sourceId,'status'=>'completed'],'selection'=>$autoSelection] as $name=>$data)
+    $autoFixture[$export.'/'.$name.'.json'] = ['mode'=>0100640,'data'=>json_encode($data)];
+foreach (['full','shorts'] as $deniedRole) {
+    [$out] = $runLifecycle($autoFixture,$autoPost,true,$deniedRole);
+    check(str_contains($out,'|STATUS=403'), 'automation clone rejects '.$deniedRole);
+}
+foreach ([[$saved,[],409],[$autoFixture,['csrf'=>'bad'],403],[$autoFixture,['sourceId'=>'../'.$sourceId],422],
+    [array_replace($autoFixture,[$export.'/status.json'=>['mode'=>0100640,'data'=>'{}']]),[],409]] as [$fixture,$override,$expected]) {
+    [$out] = $runLifecycle($fixture,$override+$autoPost,true,'automation');
+    check(str_contains($out,'|STATUS='.$expected),'missing, malformed or unauthorized automation export rejected');
+}
+[$out,$copied,$result] = $runLifecycle($autoFixture,$autoPost,true,'automation');
+check(str_contains($out,'|STATUS=202'),'automation clone accepted');
+$destination = 'fixture://queue/'.$result['id'];
+$requestCopy = json_decode($copied[$destination.'/request.json']['data'],true);
+check($requestCopy['phase']==='analyze' && $requestCopy['cloneFromAutomation']===true && $requestCopy['cloneFromJobId']===$sourceId
+    && $requestCopy['owner']===$owner && !$requestCopy['autoUploadYoutube'] && !isset($requestCopy['requestPhase'])
+    && !isset($copied[$destination.'/selection.json']), 'manual cache-only clone without finalization');
+check($result['draft']['selection']['candidateIds']===['2'] && $result['draft']['selection']['musicVolume']==0
+    && $result['draft']['selection']['captionsRevision']===3 && $result['draft']['endingTitles']===['은혜']
+    && $result['draft']['title']==='자동 말씀' && !$result['draft']['introEnabled'], 'automation selection and design restored');
+foreach (['request','status','selection'] as $name) check($copied[$export.'/'.$name.'.json']===$autoFixture[$export.'/'.$name.'.json'], 'export unchanged');
+
+foreach ([
+    ['261213 기적을 체험하는 삶', [], '기적을 체험하는 삶', '2026-12-13'],
+    ['260229 잘못된 날짜', [], '260229 잘못된 날짜', ''],
+    ['240229 원본', ['title'=>'내 제목'], '내 제목', '2024-02-29'],
+    ['261213 원본', ['title'=>'261220 내 제목','sourcePublishedDate'=>'2027-01-01'], '261220 내 제목', '2027-01-01'],
+] as [$rawTitle,$edits,$expectedTitle,$expectedDate]) {
+    $fixture = $autoFixture;
+    $fixture[$export.'/request.json']['data'] = json_encode(['title'=>$rawTitle]+$autoRequest);
+    $sourceSelection = $autoSelection;
+    $sourceSelection['design'] = $edits + ['title'=>$rawTitle] + $sourceSelection['design'];
+    $fixture[$export.'/selection.json']['data'] = json_encode($sourceSelection);
+    [$out,$files,$import] = $runLifecycle($fixture,$autoPost,true,'automation');
+    check(str_contains($out,'|STATUS=202'), 'dated automation clone accepted');
+    $request = json_decode($files['fixture://queue/'.$import['id'].'/request.json']['data'],true);
+    foreach ([$import['draft'],$request] as $entry) {
+        check($entry['title']===$expectedTitle && $entry['sourcePublishedDate']===$expectedDate,
+            'automation import splits valid date only and retains custom design');
+    }
+    check($fixture[$export.'/request.json']===$files[$export.'/request.json'], 'raw source title unchanged');
+}
+
 $reedit = ['action'=>'reedit','reviewId'=>$reviewId,'csrf'=>'abc'];
 [$out, $cloned, $cloneResult, $cloneSession] = $runLifecycle($review, $reedit, true, 'shorts');
 check(str_contains($out, '|STATUS=202'), 'completed result reedit accepts shared shorts role');

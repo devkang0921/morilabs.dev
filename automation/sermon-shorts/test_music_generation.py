@@ -123,6 +123,29 @@ class GenerationTests(unittest.TestCase):
         return generation.generate_track(self.music, self.operation,
                                          publish or (lambda: self.published.append(True)), self.revision)
 
+    def test_automatic_per_source_and_retry(self):
+        from automation_music import compose_once, arrangement_for
+        queue = self.root / 'queue'
+        (queue / 'music-maintenance').mkdir(parents=True)
+        design = {'title': '설교', 'endingTitles': [], 'endingTexts': ['기도하자.']}
+        record = {'sourceVideoId': 'HifXNUm67y8', 'musicArrangement': arrangement_for(design, {})}
+        with patch('automation_music.media_root', return_value=self.root), \
+             patch('automation_music.publish_catalog'):
+            first = compose_once(self.root, queue, record)
+            self.assertEqual(first, compose_once(self.root, queue, record))
+            self._request_audio_mock.assert_called_once()
+            self.assertIn('68 BPM', self._request_audio_mock.call_args.args[1])
+            self.assertNotIn('기도하자', self._request_audio_mock.call_args.args[1])
+            self.assertIn(first, catalog.tracks())
+            record['sourceVideoId'] = 'ZTWjuHZqAKg'
+            second = compose_once(self.root, queue, record)
+            self.assertNotEqual(first, second)
+            self.assertEqual(self._request_audio_mock.call_count, 2)
+            record['sourceVideoId'] = '../invalid'
+            with self.assertRaises(ValueError):
+                compose_once(self.root, queue, record)
+            self.assertEqual(self._request_audio_mock.call_count, 2)
+
     def test_normal_provider_terms_publication_catalog_and_replay(self):
         result = self.generate()
         self.assertEqual(result['addedIds'], [self.identity])

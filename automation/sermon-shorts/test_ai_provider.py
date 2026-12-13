@@ -75,6 +75,11 @@ class OpenRouterTests(unittest.TestCase):
                 with self.assertRaises(ai.ProviderError):
                     ai.request('responses', b'{}', 'application/json', 'test')
 
+    def test_selection_model_override(self):
+        with patch.dict(os.environ, {'OPENROUTER_SELECTION_MODEL': 'openai/gpt-4.1-mini'}):
+            self.assertEqual(ai.model('selection'), 'openai/gpt-4.1-mini')
+            self.assertEqual(ai.model('design'), 'openai/gpt-4.1')
+
     def test_selection_schema_response_and_cache(self):
         candidates = [{'startSeconds': i * 60, 'durationSeconds': 36, 'reason': '문맥'}
                       for i in range(3)]
@@ -86,8 +91,9 @@ class OpenRouterTests(unittest.TestCase):
             result = ai.choose(segments, 180, self.work, lambda *args: None)
             self.assertEqual(ai.choose([], 180, self.work, lambda *args: None), result)
             network.assert_called_once()
+            self.assertEqual(network.call_args.kwargs['attempts'], 1)
             payload = json.loads(network.call_args.args[1])
-            self.assertEqual(payload['model'], 'openai/gpt-4.1-mini')
+            self.assertEqual(payload['model'], 'openai/gpt-4.1')
             self.assertTrue(payload['provider']['require_parameters'])
             self.assertTrue(payload['text']['format']['strict'])
             fields = payload['text']['format']['schema']['properties']['candidates']['items']['properties']
@@ -100,6 +106,27 @@ class OpenRouterTests(unittest.TestCase):
             with patch('ai_provider.request', return_value=response):
                 with self.assertRaisesRegex(ai.ProviderError, 'unusable excerpts'):
                     ai.choose(segments, 180, self.work, lambda *args: None)
+            self.assertFalse((self.work / 'chosen.json').exists())
+
+    def test_dense_windows_use_only_valid_nonoverlapping_ids(self):
+        segments = [{'start': i*5, 'end': i*5+4.72, 'text': '완전한 문장입니다.'} for i in range(65)]
+        from excerpt_boundaries import windows
+        allowed = windows(segments, 325)
+        ids = [next(i for i, w in enumerate(allowed, 1) if w['startSeconds'] == t) for t in (0,100,200)]
+        def answer(numbers):
+            result = {'candidates': [{'windowId': n, 'reason': '근거'} for n in numbers]}
+            return {'output': [{'type':'message','content':[{'type':'output_text','text':json.dumps(result)}]}]}
+        with patch('ai_provider.request', return_value=answer(ids)) as api:
+            picked = ai.choose(segments, 325, self.work, lambda *_: None, prior_ranges=[])
+            self.assertEqual([x['startSeconds'] for x in picked], [0,99.9,199.9])
+            payload = json.loads(api.call_args.args[1])
+            self.assertEqual(json.loads(payload['input'])['allowedExcerptWindows'][0][0], 1)
+            self.assertEqual(api.call_count, 1)
+        (self.work / 'chosen.json').unlink()
+        for bad in (0, True, '2', len(allowed)+1, ids[1], 2):
+            with patch('ai_provider.request', return_value=answer([ids[0],bad,ids[1]])):
+                with self.assertRaises(ai.ProviderError):
+                    ai.choose(segments, 325, self.work, lambda *_: None)
             self.assertFalse((self.work / 'chosen.json').exists())
 
     def test_candidate_duration_limits_distinctness_and_legacy_cache(self):

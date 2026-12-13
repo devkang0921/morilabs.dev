@@ -131,7 +131,7 @@ function shorts_draft_fields(array $input): ?array {
         $$key = $value;
     }
     $styles = [];
-    foreach (['endingFontIds'=>null, 'endingFontSizes'=>65] as $key => $default) {
+    foreach (['endingFontIds'=>null, 'endingFontSizes'=>76] as $key => $default) {
         $values = array_key_exists($key, $input) ? $input[$key] : array_fill(0, count($texts), $default);
         if (is_string($values)) $values = json_decode($values);
         if (!is_array($values) || !array_is_list($values) || count($values) !== count($texts)) return null;
@@ -538,8 +538,11 @@ function shorts_job_state(string $path, array $request): array {
         'candidates'=>shorts_candidates($saved['candidates'] ?? null)];
     if (in_array($request['requestPhase'] ?? null, ['download','analysis'], true)) $state['requestPhase'] = $request['requestPhase'];
     if (shorts_queue_id($request['sourceJobId'] ?? null)) $state['sourceJobId'] = $request['sourceJobId'];
-    // selection.json is the durable final-production intent, even before the worker picks it up.
-    $final = ($request['phase'] ?? '') !== 'analyze' || shorts_json($path . '/selection.json') !== null;
+    // Rerender intent is final-production consent before cache materialization.
+    $intent = shorts_json($path . '/rerender-intent.json');
+    $state['rerenderPending'] = is_array($intent) && ($intent['sourceId'] ?? null) === ($request['cloneFromJobId'] ?? null)
+        && in_array($status, ['queued','analyzing','awaiting_selection','rendering'], true);
+    $final = $state['rerenderPending'] || ($request['phase'] ?? '') !== 'analyze' || shorts_json($path . '/selection.json') !== null;
     $state['productionPhase'] = $final ? 'final' : 'analysis';
     $state['finalProducing'] = $final && in_array($status, ['queued','rendering','awaiting_selection'], true);
     // Analysis percentages are not final-render measurements during the handoff.

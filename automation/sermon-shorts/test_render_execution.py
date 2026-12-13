@@ -56,6 +56,19 @@ class RenderExecutionTests(unittest.TestCase):
             with self.subTest(duration=duration), self.assertRaises(ValueError):
                 self.run_render(info=info)
 
+    def test_automatic_final_inclusive_range_and_probe_guard(self):
+        for index, (planned, measured) in enumerate([(60, 60), (120, 120), (59, 59), (60, 59.99), (120, 120.01)]):
+            self.output = self.root / ('a070feed' + f'{index:024x}') / 'preview.mp4'
+            self.job['clip']['durationSeconds'] = planned
+            self.info['format']['duration'] = str(measured)
+            if 60 <= measured <= 120:
+                self.run_render()
+                self.assertTrue(self.output.exists())
+            else:
+                with self.assertRaisesRegex((ValueError, RuntimeError), '60~120'):
+                    self.run_render()
+                self.assertFalse(self.output.exists())
+
     def test_execution_cancellation_kills_only_its_encoder_before_publication(self):
         import sys
         import time
@@ -87,6 +100,7 @@ class RenderExecutionTests(unittest.TestCase):
         self.assertFalse(self.output.with_suffix('.completion.json').exists())
         self.assertTrue(self.source.exists())
 
+    @patch('render.korean_font', new=lambda _: Path(__file__))
     def test_output_missing_audio_is_not_published(self):
         output_info = copy.deepcopy(self.info)
         output_info['streams'] = [stream for stream in output_info['streams']
@@ -233,6 +247,7 @@ class RenderExecutionTests(unittest.TestCase):
                 self.run_render()
         self.assertEqual(self.command, [])
 
+    @patch('render.korean_font', new=lambda _: Path(__file__))
     def test_missing_asset_fails_only_for_nonblank_slides(self):
         missing = self.root / 'missing.jpg'
         with patch.dict('render.BACKGROUND_PATHS', {'sky': missing}):
@@ -371,6 +386,7 @@ class RenderExecutionTests(unittest.TestCase):
         record = json.loads(self.output.with_suffix('.completion.json').read_text())
         self.assertEqual(record['musicAttribution'], '')
 
+    @patch('render.korean_font', new=lambda _: Path(__file__))
     def test_audio_only_uses_selected_photo_as_body(self):
         from ending_slide import BACKGROUND_PATHS
         source_info = {'streams': [{'codec_type': 'audio'}], 'format': {'duration': '120'}}

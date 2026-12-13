@@ -9,6 +9,7 @@ build/
 
 # Generated automation packages and local verification artifacts.
 automation/church-admin/dist-*/
+automation/church-admin/admin-check-*/
 automation/church-admin/inspection/
 automation/**/__pycache__/
 automation/**/*.pyc

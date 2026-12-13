@@ -28,7 +28,7 @@ function app(role = true) {
         document:{getElementById:get,createElement:()=>new Element()},URLSearchParams,
         fetch:async (url,options) => { requests.push({url,options}); return {ok:!state.error,status:state.error || 200,json:async()=>JSON.parse(JSON.stringify(state))}; }};
     vm.runInNewContext(code,runtime);
-    return {get,form,requests,state,intervals};
+    return {get,form,requests,state,intervals,window:runtime.window};
 }
 (async () => {
     const denied = app(false); await tick(); assert.equal(denied.requests.length,0,'other roles never load automation');
@@ -56,6 +56,45 @@ function app(role = true) {
     assert.equal(cards[0].children[0].textContent,'<script>unsafe</script> 0','title uses text only');
     assert.ok(cards[0].children.slice(2).every(link=>link.href.startsWith('https://') && link.rel==='noopener noreferrer'));
     assert.equal(cards[0].children[4].href,'https://studio.youtube.com/video/12345678901/edit');
+    const refresh = () => ui.get('shorts-automation-refresh').fire('click');
+    const copy = () => ui.get('shorts-automation-delivery').textContent;
+    const badges = () => ui.get('shorts-automation-readiness').children.map(node=>node.textContent).join(' ');
+    assert.match(copy(),/YouTube 비공개 업로드/);
+    assert.match(badges(),/OAuth/);
+    ui.state.state.delivery='telegram';
+    ui.state.state.readiness.oauth=false;
+    const reviewUrl='/DKEngine/shorts-review.php?action=video&id=auto-'+'a'.repeat(24)+'-analysis';
+    const delivered={...ui.state.history[0],delivery:'telegram',youtubeVideoId:null,youtubeUrl:null,reviewUrl};
+    ui.state.history=[delivered,ui.state.history[1],{...delivered,youtubeVideoId:'12345678901',reviewUrl:'https://bad.invalid'+reviewUrl}];
+    await refresh();
+    assert.match(copy(),/자동 감지.*진행.*완성된 영상.*Telegram.*직접/);
+    assert.match(copy(),/승인.*YouTube.*않습니다/);
+    assert.doesNotMatch(badges(),/OAuth/);
+    assert.equal(ui.get('shorts-automation-readiness').children.length,4);
+    assert.equal(ui.form.elements.enabled.disabled,false);
+    const [telegram,legacy,unsafe]=ui.get('shorts-automation-history').children;
+    assert.match(telegram.children[1].textContent,/Telegram 전송 완료/);
+    assert.deepEqual(telegram.children.slice(2).map(link=>link.href),['https://www.youtube.com/watch?v=abcdefghijk',reviewUrl]);
+    assert.match(legacy.children[4].href,/studio.youtube.com/);
+    assert.equal(unsafe.children.length,3,'no off-origin review or upload links for Telegram');
+    const sourceId='a070feed'+'b'.repeat(24);
+    ui.state.history=[{...delivered,reviewUrl:'/DKEngine/shorts-review.php?action=video&id='+sourceId}];
+    await refresh();
+    const [edit,feedback]=ui.get('shorts-automation-history').children[0].children.at(-1).children;
+    assert.equal(edit.textContent,'수정 후 다시 제작');
+    ui.window.openShortsAutomationEdit=async id=>{ assert.equal(id,sourceId); throw new Error('편집 자료가 없습니다.'); };
+    await edit.fire('click'); assert.equal(feedback.textContent,'편집 자료가 없습니다.'); assert.equal(edit.disabled,false);
+    await ui.form.fire('submit');
+    assert.deepEqual(JSON.parse(ui.requests.at(-1).options.body.get('config')),defaults(),'delivery is not a setting');
+    ui.state.state.readiness.ready=false;
+    ui.state.state.readiness.storage=false;
+    await refresh();
+    assert.equal(ui.form.elements.enabled.disabled,true);
+    assert.doesNotMatch(ui.get('shorts-automation-enable-hint').textContent,/OAuth/);
+    ui.state.state.delivery='unknown';
+    await refresh();
+    assert.match(badges(),/OAuth/);
+    assert.match(copy(),/YouTube 비공개 업로드/);
     ui.state.configValid=false; ui.state.storedEnabled=true;
     await ui.get('shorts-automation-refresh').fire('click');
     assert.match(ui.get('shorts-automation-worker').textContent,/저장된 설정: 켜짐/,'invalid options do not imply automation is off');

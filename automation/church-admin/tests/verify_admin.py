@@ -68,6 +68,10 @@ with tempfile.TemporaryDirectory(prefix='admin-check-', dir=ROOT) as temp:
     except ValueError as error:
         assert 'already exists' in str(error)
     sources = {path.name: path.read_text() for path in output.rglob('*.php')}
+    sources['_page_images_native.php'] = (ROOT / 'tests/page_images_native.php').read_text()
+    assert 'data-page-images="news"' in admin and 'admin-page-images.js' in admin
+    assert "basename($path)" not in ajax and "page_images_endpoint($db)" in ajax
+    assert (output / 'DKEngine/admin-page-images.css').is_file()
     sources['_memory_fs.php'] = (ROOT / 'tests/memory_fs.php').read_text()
     sources['_wizard_native.php'] = (ROOT / 'tests/wizard_native.php').read_text()
     sources['_projects_native.php'] = (ROOT / 'tests/projects_native.php').read_text()

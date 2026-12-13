@@ -144,7 +144,7 @@ class SourceDateTests(unittest.TestCase):
                 self.assertIn(r'\pos(80,' + str(y) + r')\bord0\shad0\p1', ass)
             self.assertIn('m 0 0 l 920 0 920 1 0 1', ass)
             self.assertIn(r'{\an1\pos(96,170)\fs48\bord0\shad0}라이트하우스 순천 더교회', ass)
-            self.assertIn(r'{\an3\pos(984,170)\fs48\bord0\shad0}2024-02-29', ass)
+            self.assertIn(r'{\an3\pos(984,170)\fs48\bord0\shad0}2024.02.29', ass)
             write_ass(path, 'Title', intro=True)
             self.assertIn('순천 더교회', path.read_text())
             self.assertNotIn(r'\pos(984,170)', path.read_text())
@@ -186,9 +186,13 @@ class FooterRenderTests(render_tests.RenderExecutionTests):
         ass = self.generated_ass['intro.ass']
         self.assertIn(r'Final title\N\NSecond line', ass)
         self.assertIn('순천 더교회', ass)
-        self.assertIn('2025-12-07', ass)
-        self.assertNotIn('2024-02-29', ass)
-        self.assertNotIn('순천 더교회', self.generated_ass['title.ass'])
+        self.assertIn('2025.12.07', ass)
+        self.assertNotIn('2024.02.29', ass)
+        body = self.generated_ass['title.ass']
+        self.assertIn(r'{\an1\pos(96,170)\fs48\bord0\shad0}라이트하우스 순천 더교회', body)
+        self.assertIn(r'{\an3\pos(984,170)\fs48\bord0\shad0}2025.12.07', body)
+        self.assertIn(r'\pos(540,388)', body)
+        self.assertNotIn('2024.02.29', body)
         metrics = json.loads(self.output.with_suffix('.metrics.json').read_text())
         self.assertEqual(metrics['sourcePublishedDate'], '2025-12-07')
 
@@ -225,7 +229,20 @@ class FooterRenderTests(render_tests.RenderExecutionTests):
         self.job.update(title='Title', introEnabled=False, sourcePublishedDate='2024-02-29')
         self.run_render()
         self.assertNotIn('intro.ass', self.generated_ass)
-        self.assertTrue(all('순천 더교회' not in text for text in self.generated_ass.values()))
+        self.assertIn('라이트하우스 순천 더교회', self.generated_ass['title.ass'])
+
+    def test_body_header_without_title_fits_saved_name_and_respects_blank(self):
+        self.job.update(title='', introEnabled=False, sourcePublishedDate='2024-02-29')
+        for name in ('새 교회', '가' * 30, ''):
+            self.job['introChurchName'] = name
+            self.output = self.root / f'church-{len(name)}' / 'preview.mp4'
+            self.run_render()
+            body = self.generated_ass['title.ass']
+            self.assertNotIn('라이트하우스', body)
+            self.assertIn(r'\pos(984,170)\fs48\bord0\shad0}2024.02.29', body)
+            self.assertEqual(r'\pos(96,170)\fs48' in body, bool(name))
+            self.assertEqual(r'\fscx' in body, len(name) == 30)
+            self.assertIn(name, body)
 
     def test_invalid_date_fails_before_encoder_even_when_intro_disabled(self):
         self.job.update(introEnabled=False, sourcePublishedDate='2023-02-29')

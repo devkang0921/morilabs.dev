@@ -55,7 +55,8 @@ class AdminMemoryFiles {
     }
     public function stream_eof(): bool { return $this->position >= strlen($this->data); }
     public function stream_stat(): array {
-        return ['mode' => 0100600, 'size' => strlen($this->data), 'ino' => crc32($this->path), 'dev' => 1,
+        return ['mode' => 0100600, 'size' => strlen($this->data), 'nlink' => self::$nodes[$this->path]['nlink'] ?? 1,
+            'ino' => crc32($this->path), 'dev' => 1,
             0 => 1, 1 => crc32($this->path), 2 => 0100600, 7 => strlen($this->data)];
     }
     public function stream_tell(): int { return $this->position; }

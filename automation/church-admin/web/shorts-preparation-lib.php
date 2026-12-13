@@ -59,7 +59,7 @@ function shorts_ai_project_apply(string $root, string $owner, string $draftDir, 
         $combined = ($title === '' ? '' : $title . "\n\n") . $updated['endingTexts'][$index];
         if (mb_strlen($combined, 'UTF-8') > 300) shorts_review_fail(422, 'AI 엔딩이 문장 간격을 포함한 300자 제한을 초과했습니다. 기존 설정을 유지합니다.');
         if ($resetStyle) $updated['endingFontIds'][$index] = 'nanum-barun-gothic';
-        $updated['endingFontSizes'][$index] = $resetStyle ? 65 : ($draft['endingFontSizes'][$index] ?? 65);
+        $updated['endingFontSizes'][$index] = $resetStyle ? 76 : ($draft['endingFontSizes'][$index] ?? 76);
         $updated['endingBackgroundIds'][$index] = $resetStyle ? $design['result']['backgroundId']
             : ($draft['endingBackgroundIds'][$index] ?? $design['result']['backgroundId']);
     }
@@ -241,6 +241,48 @@ function shorts_review_apply(string $root, string $owner, string $dir, array &$d
         shorts_review_finish($dir, $draft, $error->getCode() === 409 ? 'stale' : 'failed', $error->getMessage());
     }
 }
+// Final rerenders are durable, cache-only jobs, not AI/review preparation. Called
+// under the owner lock by the existing always-on bridge scan, even with no browser.
+function shorts_rerender_refresh(string $root, string $owner, array $draft): void {
+    foreach ($draft['jobIds'] ?? [] as $id) {
+        if (!shorts_queue_id($id)) continue;
+        $path = $root . '/' . $id;
+        $staging = $root . '/.staging-' . $id;
+        // Recover the narrow crash window between durable project receipt and publication.
+        if (!file_exists($path) && !is_link($path) && !is_link($staging) && is_dir($staging)
+            && ($draft['rerenderReceipt']['id'] ?? null) === $id) {
+            $request = shorts_json($staging . '/request.json');
+            if (($request['owner'] ?? null) === $owner && ($request['projectId'] ?? null) === $draft['projectId']
+                && shorts_json($staging . '/rerender-intent.json')) {
+                if (!rename($staging, $path)) throw new RuntimeException('publish');
+            }
+        }
+        $job = shorts_job($root, $id, $owner);
+        if (!$job || ($job['projectId'] ?? null) !== $draft['projectId']
+            || file_exists($path . '/selection.json') || is_link($path . '/selection.json')
+            || file_exists($path . '/delete-request.json') || is_link($path . '/delete-request.json')
+            || isset($draft['deleteRequestedAt'])) continue;
+        $intent = shorts_json($path . '/rerender-intent.json');
+        if (!$intent || ($intent['sourceId'] ?? null) !== ($job['cloneFromJobId'] ?? null)) continue;
+        $state = shorts_job_state($path, $job);
+        if ($state['status'] !== 'awaiting_selection' || count($state['candidates']) !== 3) continue;
+        $selection = $intent['selection'] ?? null;
+        if (!is_array($selection) || !shorts_selection($selection, shorts_review_music($root))
+            || ($selection['autoUploadYoutube'] ?? null) !== false || !is_array($selection['design'] ?? null)) continue;
+        // Cache cloning can restore the original frozen captions. Restore the current
+        // saved correction snapshot before authorizing this distinct final render.
+        $overrides = $selection['candidateOverrides'] ?? [];
+        if (count($overrides) !== 1 || ($overrides[0]['id'] ?? null) !== ($selection['candidateId'] ?? null)
+            || !in_array($selection['candidateId'], array_column($state['candidates'], 'id'), true)) continue;
+        $captionsDir = $path . '/candidate-captions';
+        if (is_link($captionsDir)) continue;
+        if (!is_dir($captionsDir) && !mkdir($captionsDir, 0700)) throw new RuntimeException('captions');
+        shorts_atomic($captionsDir . '/' . $selection['candidateId'] . '.json', [
+            'candidateId'=>$selection['candidateId'], 'captions'=>$overrides[0]['captions'],
+            'captionsRevision'=>$overrides[0]['captionsRevision']]);
+        shorts_atomic($path . '/selection.json', $selection);
+    }
+}
 function shorts_review_bridge(string $root, string $command, array $input, bool $aiConfigured): array {
     if (!in_array($command, ['scan','reserve','apply','fail'], true)) shorts_review_fail(400, 'invalid_command');
     if ($command !== 'scan' && (!shorts_queue_id($input['projectId'] ?? null) || !shorts_queue_id($input['id'] ?? null)
@@ -262,6 +304,7 @@ function shorts_review_bridge(string $root, string $command, array $input, bool 
         $items = [];
         foreach ($ids as $projectId) {
             $draft = shorts_project_read($base, $projectId);
+            if ($draft && $command === 'scan') shorts_rerender_refresh($root, $owner, $draft);
             if (!$draft || !shorts_review_preparation($draft)) {
                 if ($command !== 'scan') shorts_review_fail(404, 'preparation_missing');
                 continue;

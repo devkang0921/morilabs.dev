@@ -27,7 +27,7 @@ def parse_feed(data, channel):
     if b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
         raise ValueError('invalid_discovery_xml')
     root = ET.fromstring(data)
-    if root.tag != ATOM + 'feed' or root.findtext(YT + 'channelId') != channel:
+    if root.tag != ATOM + 'feed' or root.findtext(YT + 'channelId') not in (channel, channel[2:]):
         raise ValueError('channel_mismatch')
     rows, seen = [], set()
     for entry in root.findall(ATOM + 'entry'):
@@ -120,11 +120,103 @@ def eligibility(metadata, channel, generated_ids=()):
     if type(duration) not in (int, float) or not math.isfinite(duration) or not 181 <= duration <= 14400:
         return 'short_or_invalid_duration'
     width, height = metadata.get('width'), metadata.get('height')
-    if any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in (width, height)):
+    if metadata.get('verifyDimensionsOnDownload') is True and width is None and height is None:
+        # Only the validated public playlist path defers the dimension check.
+        width, height = None, None
+    elif any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in (width, height)):
         return 'unverified_dimensions'
-    if width <= height or '/shorts/' in str(metadata.get('webpage_url', '')):
+    if (width is not None and width <= height) or '/shorts/' in str(metadata.get('webpage_url', '')):
         return 'short_or_portrait'
     title = str(metadata.get('title', '')).lower()
     if '#shorts' in title or '[sermon-automation]' in title:
         return 'generated_or_short_title'
     return None
+
+
+def public_metadata(body, identity):
+    """Read inert player JSON only. Never execute scripts or follow media URLs."""
+    match = re.search(rb'\bytInitialPlayerResponse\s*=\s*(?=\{)', body)
+    if not match:
+        raise ValueError('player_missing')
+    try:
+        player, _ = json.JSONDecoder().raw_decode(body[match.end():].decode('utf-8'))
+        details = player['videoDetails']
+        if not isinstance(details.get('title'), str) or not details['title'].strip():
+            raise ValueError('invalid_title')
+        micro = player['microformat']['playerMicroformatRenderer']
+        if (details['videoId'] != identity or player['playabilityStatus']['status'] != 'OK' or
+                details.get('isPrivate') or micro.get('isUnlisted') is not False or
+                details.get('isLive') or details.get('isUpcoming') or
+                (details.get('isLiveContent') and not micro.get('liveBroadcastDetails', {}).get('endTimestamp'))):
+            raise ValueError('unavailable')
+        streams = player['streamingData']
+        frames = [(item['width'], item['height']) for kind in ('formats', 'adaptiveFormats')
+                  for item in streams.get(kind, []) if item.get('mimeType', '').startswith('video/')]
+        width, height = max(frames, key=lambda pair: pair[0] * pair[1])
+        return dict(id=identity, channel_id=details['channelId'], title=details['title'],
+                    duration=int(details['lengthSeconds']), width=width, height=height,
+                    availability='public', live_status='not_live', publishedAt=micro.get('publishDate'))
+    except (AttributeError, KeyError, TypeError, OverflowError, RecursionError) as exc:
+        raise ValueError('player_invalid') from exc
+
+
+def inspect_public(identity):
+    if not VIDEO.fullmatch(identity):
+        raise ValueError('invalid_video')
+    connection = http.client.HTTPSConnection('www.youtube.com', timeout=20)
+    try:
+        connection.request('GET', '/watch?v=' + identity, headers={'User-Agent': 'Mozilla/5.0'})
+        response = connection.getresponse()
+        body = response.read(4 * 1024 * 1024 + 1)
+        if response.status != 200 or len(body) > 4 * 1024 * 1024:
+            raise ValueError('public_metadata_unavailable')
+        return public_metadata(body, identity)
+    finally:
+        connection.close()
+
+
+def playlist_metadata(body, identity, channel):
+    """Uploads playlist: require a normal duration badge, not a live/upcoming badge."""
+    if not CHANNEL.fullmatch(channel) or not VIDEO.fullmatch(identity):
+        raise ValueError('invalid_identity')
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r'"lockupViewModel"\s*:\s*(?=\{)', body):
+        item, _ = decoder.raw_decode(body, match.end())
+        if item.get('contentId') != identity or item.get('contentType') != 'LOCKUP_CONTENT_TYPE_VIDEO':
+            continue
+        if channel not in json.dumps(item, ensure_ascii=False):
+            raise ValueError('playlist_channel_mismatch')
+        title = item['metadata']['lockupMetadataViewModel']['title']['content']
+        for overlay in item['contentImage']['thumbnailViewModel']['overlays']:
+            for badge in overlay.get('thumbnailBottomOverlayViewModel', {}).get('badges', []):
+                data = badge.get('thumbnailBadgeViewModel', {})
+                text = data.get('text', '')
+                if (data.get('badgeStyle') != 'THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT' or
+                        not re.fullmatch(r'(?:[0-9]{1,2}:)?[0-9]{1,2}:[0-5][0-9]', text)):
+                    continue
+                duration = sum(int(v) * 60**i for i, v in enumerate(reversed(text.split(':'))))
+                return dict(id=identity, channel_id=channel, title=title, duration=duration,
+                            live_status='not_live', availability='public', verifyDimensionsOnDownload=True)
+    raise ValueError('playlist_metadata_missing')
+
+
+def public_upload(identity, channel):
+    if not CHANNEL.fullmatch(channel) or not VIDEO.fullmatch(identity):
+        raise ValueError('invalid_identity')
+    try:
+        return inspect_public(identity)
+    except ValueError as exc:
+        if str(exc) not in ('player_missing', 'player_invalid'):
+            raise
+    connection = http.client.HTTPSConnection('www.youtube.com', timeout=20)
+    try:
+        connection.request('GET', '/playlist?list=UU' + channel[2:], headers={'User-Agent': 'Mozilla/5.0'})
+        response = connection.getresponse()
+        body = response.read(4194305)
+        if response.status != 200 or len(body) > 4194304:
+            raise ValueError('playlist_unavailable')
+        return playlist_metadata(body.decode('utf-8'), identity, channel)
+    except (KeyError, AttributeError, RecursionError, TypeError) as exc:
+        raise ValueError('playlist_invalid') from exc
+    finally:
+        connection.close()

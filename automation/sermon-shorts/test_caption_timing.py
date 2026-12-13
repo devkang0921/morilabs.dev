@@ -141,11 +141,11 @@ class CaptionTimingTests(unittest.TestCase):
         self.assertIn('낮은 곳으로', target.read_text())
         write_ass(target, '첫째 줄\n둘째 줄', title=True)
         self.assertIn(r'첫째 줄\N둘째 줄', target.read_text().split('Dialogue:')[1])
-        self.assertIn(r'\pos(540,326)', target.read_text())
+        self.assertIn(r'\pos(540,388)', target.read_text())
         write_ass(target, '긴 제목을 화면에 맞춰 표시합니다 ' * 12, title=True)
         text = target.read_text()
         size = int(text.split('Style: Default,NanumGothic,')[1].split(',')[0])
-        body = text.split(r'\pos(540,326)}')[1].strip().split(r'\N')
+        body = text.split(r'\pos(540,388)}')[1].splitlines()[0].split(r'\N')
         self.assertLess(size, 180)
         self.assertLessEqual(len(body) * size * 1.3, 480)
         self.assertTrue(all(text_units(line) * size * .55 <= 920 for line in body))
@@ -155,7 +155,7 @@ class CaptionTimingTests(unittest.TestCase):
         target = self.root / 'title.ass'
         for source in (title, title.replace('\n', '\r\n'), unicodedata.normalize('NFD', title)):
             write_ass(target, source, title=True)
-            dialogue = target.read_text().split(r'\pos(540,326)}')[1].strip()
+            dialogue = target.read_text().split(r'\pos(540,388)}')[1].splitlines()[0]
             self.assertEqual(dialogue, title.replace('\n', r'\N'))
             self.assertEqual(dialogue.count(r'\N'), 1)
         write_ass(target, title.replace('\n', ' '), title=True)

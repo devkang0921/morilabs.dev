@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import automation_discovery as discovery
 import automation_worker as automation
+import review_handoff
 from automation_pipeline import PipelineFailure, identities, review_url
 
 HERE = Path(__file__).parent
@@ -64,6 +65,26 @@ class DiscoveryTests(unittest.TestCase):
                f'xmlns:yt="http://www.youtube.com/xml/schemas/2015"><yt:channelId>{CHANNEL}</yt:channelId>'
                + entry * 2 + '</feed>').encode()
         self.assertEqual(len(discovery.parse_feed(xml, CHANNEL)), 1)
+        shortened = xml.replace(CHANNEL.encode(), CHANNEL[2:].encode(), 1)
+        self.assertEqual(discovery.parse_feed(shortened, CHANNEL), discovery.parse_feed(xml, CHANNEL))
+        with self.assertRaises(ValueError):
+            discovery.parse_feed(shortened.replace(CHANNEL.encode(), b'UC' + b'b' * 22), CHANNEL)
+
+        badge = {'text': '25:58', 'badgeStyle': 'THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT'}
+        item = {'contentId': NEW, 'contentType': 'LOCKUP_CONTENT_TYPE_VIDEO',
+                'metadata': {'lockupMetadataViewModel': {'title': {'content': '말씀'}, 'channelId': CHANNEL}},
+                'contentImage': {'thumbnailViewModel': {'overlays': [{'thumbnailBottomOverlayViewModel': {
+                    'badges': [{'thumbnailBadgeViewModel': badge}]}}]}}}
+        def parse_playlist():
+            return discovery.playlist_metadata(json.dumps({'lockupViewModel': item}), NEW, CHANNEL)
+        self.assertEqual(parse_playlist()['duration'], 1558)
+        self.assertIsNone(discovery.eligibility(parse_playlist(), CHANNEL))
+        badge['text'] = '0:59'
+        self.assertEqual(discovery.eligibility(parse_playlist(), CHANNEL), 'short_or_invalid_duration')
+        for text in ('LIVE', '', '25:99'):
+            badge['text'] = text
+            with self.assertRaises(ValueError):
+                parse_playlist()
         with self.assertRaises(ValueError):
             discovery.parse_feed(xml, 'UC' + 'b' * 22)
         with self.assertRaises(ValueError):
@@ -100,6 +121,64 @@ class DiscoveryTests(unittest.TestCase):
                 discovery.metadata_from_api(invalid, NEW)
         with self.assertRaises(ValueError):
             discovery.inspect_video('../../secret')
+
+
+class TelegramTests(unittest.TestCase):
+    def test_public_watch_metadata(self):
+        player = {'videoDetails': {'channelId': CHANNEL, 'videoId': NEW, 'title': 'Sunday', 'lengthSeconds': '900'},
+                  'playabilityStatus': {'status': 'OK'},
+                  'microformat': {'playerMicroformatRenderer': {'isUnlisted': False}},
+                  'streamingData': {'formats': [{'mimeType': 'video/mp4', 'width': 1920, 'height': 1080}]}}
+        def data():
+            return ('var ytInitialPlayerResponse = ' + json.dumps(player) + ';').encode()
+        info = discovery.public_metadata(data(), NEW)
+        self.assertIsNone(discovery.eligibility(info, CHANNEL))
+        self.assertEqual(discovery.eligibility(info, CHANNEL, {NEW}), 'generated_video')
+        with self.assertRaises(ValueError):
+            discovery.public_metadata(data(), OLD)
+        player['videoDetails']['isLiveContent'] = True
+        with self.assertRaises(ValueError):
+            discovery.public_metadata(data(), NEW)
+
+    def test_send_actual_multipart_without_keyboard(self):
+        with patch('http.client.HTTPSConnection') as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"ok":true,"result":{"message_id":123}}'
+            result = automation.telegram_send('Complete', {'SERMON_AUTOMATION_TELEGRAM_CHAT_ID': '123',
+                'SERMON_AUTOMATION_TELEGRAM_TOKEN': 'fixture'}, video=b'movie-data')
+            self.assertEqual(result['status'], 'sent')
+            request = connect.return_value.request.call_args
+            self.assertTrue(request.args[1].endswith('/sendVideo'))
+            self.assertIn(b'video/mp4\r\n\r\nmovie-data', request.kwargs['body'])
+            self.assertNotIn(b'reply_markup', request.kwargs['body'])
+
+    def test_shared_video_keyboard(self):
+        link = 'https://church.example/DKEngine/shorts-public.php?id=a070feed' + 'b'*24 + '&key=' + 'a'*48
+        with patch('http.client.HTTPSConnection') as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"ok":true,"result":{"message_id":123}}'
+            automation.telegram_send('Done\n' + link, {'SERMON_AUTOMATION_TELEGRAM_CHAT_ID': '123',
+                'SERMON_AUTOMATION_TELEGRAM_TOKEN': 'fixture'}, video=b'movie-data')
+            body = connect.return_value.request.call_args.kwargs['body']
+            self.assertIn(b'reply_markup', body)
+            self.assertIn((link + '&download=1').encode(), body)
+
+    def test_real_readiness_without_oauth(self):
+        env = dict(SERMON_AUTOMATION_DELIVERY='telegram', SERMON_AUTOMATION_APPROVED='1',
+                   SERMON_AUTOMATION_CHANNEL_ID=CHANNEL, SERMON_AUTOMATION_REVIEW_ORIGIN='https://example.org',
+                   SERMON_AUTOMATION_TELEGRAM_TOKEN='1:' + 'a' * 30, SERMON_AUTOMATION_TELEGRAM_CHAT_ID='123',
+                   YOUTUBE_DOWNLOAD_PROVIDER='rapidapi', RAPIDAPI_KEY='r' * 30)
+        with patch('youtube_oauth.configured', side_effect=AssertionError('oauth')), \
+             patch('ai_provider.require_configured'), patch('shutil.which', return_value=True), \
+             patch('ai_design.catalogs', return_value={'backgrounds': ['sky'], 'music': [{'id': 'test'}]}), \
+             patch.object(Path, 'is_file', return_value=True), patch.object(Path, 'is_dir', return_value=True), \
+             patch.object(Path, 'is_symlink', return_value=False), patch('os.access', return_value=True), \
+             patch('shutil.disk_usage', return_value=Mock(free=2**35)):
+            checks = automation.readiness(automation.DEFAULT_CONFIG, env)
+            self.assertFalse(checks['oauth'])
+            self.assertTrue(checks['ready'], checks)
 
 
 class WorkerTests(unittest.TestCase):
@@ -144,6 +223,182 @@ class WorkerTests(unittest.TestCase):
     def ledger(self):
         return json.loads((self.root / 'ledger.json').read_text())
 
+    def test_background_is_persisted_before_step_and_survives_completion(self):
+        self.enable()
+        pipeline = automation.QueuePipeline(self.root, automation.SHARED_OWNER, 0, 0, 0, 0,
+                                            jobs=self.root, review=self.root, manual_queue=self.root)
+        self.worker.pipeline = pipeline
+        seen = []
+
+        def step(record):
+            seen.append(self.ledger()['records'][NEW]['slideBackgroundId'])
+            self.assertEqual(seen[-1], record['slideBackgroundId'])
+            if len(seen) == 1:
+                return {'stage': 'analysis'}
+            return {'stage': 'completed', 'youtubeVideoId': OUTPUT, 'reviewOutputId': record['id']}
+
+        pipeline.step = step
+        self.enqueue()
+        self.worker.tick()
+        completed = self.ledger()['records'][NEW]
+        self.assertEqual(completed['status'], 'completed')
+        self.assertEqual(seen, [completed['slideBackgroundId']] * 2)
+
+    def telegram_setup(self):
+        self.save_config(enabled=True, daysOfWeek=[0])
+        self.pipeline.review = self.root / 'review'
+        self.worker = automation.Worker(self.store, self.pipeline, CHANNEL, 'https://church.example',
+            delivery='telegram', ready=self.ready, discovery=self.discovery, metadata=self.metadata,
+            notify=self.notify, clock=lambda: self.now)
+        self.feed.append(dict(sourceVideoId=automation.CATCHUP, title='Sunday', publishedAt='2026-06-27T15:01:00Z'))
+        self.assertEqual(self.worker.tick()['delivery'], 'telegram')
+        self.metadata.assert_not_called()
+        self.pipeline.step.assert_not_called()
+        self.worker.catchup = automation.CATCHUP
+        identity = identities(automation.CATCHUP, True)['jobId']
+        folder = self.pipeline.review / identity
+        folder.mkdir(parents=True)
+        write(folder / 'review.json', review_handoff.metadata(identity, 'Sunday'))
+        (folder / 'preview.mp4').write_bytes(b'final')
+        self.pipeline.step.return_value = dict(stage='completed', reviewOutputId=identity, analysisCompleted=True)
+        return identity
+
+    def test_idle_offers_skip_missing_intent_reads_and_unchanged_history_writes(self):
+        self.telegram_setup()
+        self.worker.catchup = None
+        self.now += timedelta(days=1)
+        self.enqueue()
+        history = self.root / 'history.json'
+        with patch.object(automation, 'read_json', wraps=automation.read_json) as reads, \
+                patch.object(self.store, 'save', wraps=self.store.save) as writes:
+            self.assertEqual(self.worker.tick()['status'], 'idle')
+            self.assertFalse(any(c.args[1].startswith('weekday-') for c in reads.call_args_list))
+            self.assertNotIn('history.json', [c.args[0] for c in writes.call_args_list])
+            self.assertIn('state.json', [c.args[0] for c in writes.call_args_list])
+        token = self.ledger()['records'][NEW]['offerToken']
+        (self.root / f'weekday-{token}.json').write_text('{')
+        history.write_text('{')
+        self.assertEqual(self.worker.tick()['status'], 'idle')
+        self.assertEqual(json.loads(history.read_text()), [])
+        self.pipeline.step.assert_not_called()
+
+    def test_weekday_button_is_authorized_durable_and_single_use(self):
+        from telegram_review import Bot, Controller
+        self.telegram_setup()
+        self.worker.catchup = None
+        self.now = datetime(2026, 6, 28, 15, 1, tzinfo=timezone.utc)  # Monday KST
+        self.pipeline.step.return_value = {'stage': 'download'}
+        with patch('http.client.HTTPSConnection') as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"ok":true,"result":{"message_id":321}}'
+            env = {'SERMON_AUTOMATION_TELEGRAM_CHAT_ID': '123',
+                   'SERMON_AUTOMATION_TELEGRAM_TOKEN': '456:fixture'}
+            self.worker.notify = lambda text, **kw: automation.telegram_send(text, env, **kw)
+            self.assertEqual(self.enqueue()['status'], 'idle')
+            payload = json.loads(connection.return_value.request.call_args.kwargs['body'])
+            button = payload['reply_markup']['inline_keyboard'][0][0]
+            self.assertIn('쇼츠 제작하기', button['text'])
+            self.assertIn(NEW, payload['text'])
+            self.now += timedelta(minutes=11)
+            self.worker.tick()
+            connection.return_value.request.assert_called_once()
+        self.worker.notify = self.notify
+        self.pipeline.step.assert_not_called()
+        bot = Bot(env)
+        bot.request = Mock()
+        controller = Controller(self.store, None, 0, 0, bot)
+        callback = {'id': 'q', 'data': button['callback_data'], 'from': {'id': 123, 'is_bot': False},
+                    'message': {'chat': {'type': 'private', 'id': 123}, 'message_id': 321,
+                                'from': {'id': 456, 'is_bot': True}}}
+        def click(data):
+            controller.callback(data)
+            return bot.request.call_args.args[1]['text']
+        for change in [{'from': {'id': 124, 'is_bot': False}}, {'message': {}},
+                       {'message': dict(callback['message'], message_id=322)}, {'data': 'make:invalid'}]:
+            self.assertIn('유효하지', click({**callback, **change}))
+        self.save_config(enabled=False)
+        self.assertIn('꺼져', click(callback))
+        self.assertFalse(list(self.root.glob('weekday-*.json')))
+        self.save_config(enabled=True)
+        self.assertIn('접수했습니다', click(callback))
+        self.assertIn('이미', click(callback))
+        self.assertEqual(self.worker.tick()['status'], 'running')
+        self.pipeline.step.assert_called_once()
+        self.assertEqual(self.pipeline.step.call_args.args[0]['sourceVideoId'], NEW)
+        self.assertIn('이미', click(callback))
+        self.assertEqual(len(list(self.root.glob('weekday-*.json'))), 1)
+
+    def test_sunday_automatic_and_weekday_short_skipped(self):
+        self.telegram_setup()
+        self.worker.catchup = None
+        self.now += timedelta(days=1)
+        self.metadata.side_effect = lambda key: metadata(key, duration=50 if key == NEW else 900)
+        self.feed.append(dict(sourceVideoId=OUTPUT, title='Sunday', publishedAt='2026-06-28T14:59:59Z'))
+        self.pipeline.step.return_value = {'stage': 'download'}
+        self.enqueue()
+        self.assertEqual(self.ledger()['records'][NEW]['status'], 'skipped')
+        self.assertEqual(self.ledger()['records'][OUTPUT]['status'], 'running')
+        self.assertFalse(any('offer_token' in call.kwargs for call in self.notify.call_args_list))
+
+    def test_telegram_baselines_after_legacy_mode_and_filters_late_history(self):
+        self.enable()
+        self.now += timedelta(days=7)
+        self.telegram_setup()
+        self.worker.catchup = None
+        self.feed.append(dict(sourceVideoId=NEW, title='Late', publishedAt=automation.iso(self.now - timedelta(hours=1))))
+        self.now += timedelta(minutes=11)
+        self.worker.tick()
+        self.assertEqual(self.ledger()['records'][NEW]['status'], 'baseline')
+        self.metadata.assert_not_called()
+        self.pipeline.step.assert_not_called()
+
+    def test_telegram_exact_catchup_and_history(self):
+        identity = self.telegram_setup()
+        self.worker.catchup = OLD
+        self.assertEqual(self.worker.tick()['error'], 'invalid_catchup')
+        self.worker.catchup = automation.CATCHUP
+        self.pipeline.step.side_effect = [dict(stage='download'), dict(stage='analysis'),
+            dict(stage='choose_best', analysisCompleted=True), dict(stage='ai_design'),
+            dict(stage='music_generation'), dict(stage='music_ready'), dict(stage='render'),
+            self.pipeline.step.return_value]
+        for _ in range(7):
+            self.assertEqual(self.worker.tick()['status'], 'running')
+        self.assertEqual(self.worker.tick()['status'], 'completed')
+        self.assertEqual(self.worker.tick()['status'], 'idle')
+        self.assertEqual(self.ledger()['records'][OLD]['status'], 'baseline')
+        record = self.ledger()['records'][automation.CATCHUP]
+        self.assertEqual(set(record['notifications']), {'start', 'download', 'analysis', 'design', 'music', 'render'})
+        self.assertEqual(self.notify.call_count, 7)
+        self.assertEqual(self.notify.call_args.kwargs['video'], b'final')
+        self.assertIn('/DKEngine/shorts-public.php?id=' + identity + '&key=', self.notify.call_args.args[0])
+        row, = json.loads((self.root / 'history.json').read_text())
+        self.assertEqual(row['delivery'], 'telegram')
+        self.assertIsNone(row['youtubeVideoId'])
+        self.assertIsNone(row['youtubeUrl'])
+        self.assertTrue(row['reviewUrl'].endswith('action=video&id=' + identity))
+
+    def test_telegram_size_guard_and_failed_notice(self):
+        self.telegram_setup()
+        with patch.object(automation, 'VIDEO_LIMIT', 5):
+            self.assertEqual(self.worker.tick()['error'], 'telegram_video_size_or_file_invalid')
+        self.worker.tick()
+        self.assertFalse(any('video' in call.kwargs for call in self.notify.call_args_list))
+        self.assertIn('실패', self.notify.call_args.args[0])
+        self.pipeline.step.assert_called_once()
+
+    def test_telegram_video_429_then_lost_reply_never_repeated(self):
+        self.telegram_setup()
+        responses = iter([{'status': 'retry', 'delay': 60}, {'status': 'ambiguous'}])
+        self.notify.side_effect = lambda text, **kwargs: next(responses) if kwargs else {'status': 'sent', 'messageId': 1}
+        self.assertEqual(self.worker.tick()['error'], 'telegram_rate_limited')
+        self.worker.tick()
+        self.now += timedelta(seconds=61)
+        self.assertEqual(self.worker.tick()['error'], 'telegram_video_ambiguous')
+        self.worker.tick()
+        self.assertEqual(sum('video' in c.kwargs for c in self.notify.call_args_list), 2)
+        self.pipeline.step.assert_called_once()
+
     def test_disabled_and_missing_dependencies_never_network_or_pipeline(self):
         self.assertEqual(self.worker.tick()['status'], 'disabled')
         self.discovery.assert_not_called()
@@ -186,6 +441,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.enqueue()['stage'], 'download')
         record = self.ledger()['records'][NEW]
         self.assertEqual(record['status'], 'running')
+        self.assertTrue(record['freshMusic'])
         self.assertEqual(record['settings']['speed'], 1)
         self.config['settings']['speed'] = 1.8
         self.save_config()
@@ -238,6 +494,8 @@ class WorkerTests(unittest.TestCase):
         result = self.enqueue()
         self.assertEqual(result['status'], 'failed')
         self.assertEqual(result['error'], 'pipeline_failed')
+        self.assertIn('중단 단계:', self.notify.call_args.args[0])
+        self.assertNotIn('pipeline_failed', self.notify.call_args.args[0])
         self.worker = self.make_worker()
         self.now += timedelta(minutes=11)
         self.worker.tick()

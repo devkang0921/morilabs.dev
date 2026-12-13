@@ -69,6 +69,7 @@ class EditedRenderTests(render_tests.RenderExecutionTests):
         info = copy.deepcopy(self.info)
         info['format']['duration'] = '20'
         with patch('render.probe', side_effect=lambda path: self.info if Path(path) == self.source else info), \
+                patch('render.korean_font', return_value=self.source), \
                 patch('render.subprocess.run', side_effect=self.encoder), \
                 patch('render.Path.home', return_value=self.root):
             from render import render
@@ -120,6 +121,7 @@ class EditedRenderTests(render_tests.RenderExecutionTests):
         output_info['format']['duration'] = '20'
         source_info = {'streams': [{'codec_type': 'audio'}], 'format': {'duration': '31'}}
         with patch('render.probe', side_effect=lambda path: source_info if Path(path) == self.source else output_info), \
+                patch('render.korean_font', return_value=self.source), \
                 patch('render.subprocess.run', side_effect=self.encoder), \
                 patch('render.Path.home', return_value=self.root):
             from render import render

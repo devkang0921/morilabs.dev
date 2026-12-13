@@ -50,12 +50,16 @@ function shorts_automation_state(?array $raw, ?int $now = null): array {
     foreach (['oauth','telegram','pipeline','discovery','storage'] as $key) {
         $readiness[$key] = $fresh && ($raw['readiness'][$key] ?? false) === true;
     }
-    $readiness['ready'] = !in_array(false, $readiness, true) && ($raw['readiness']['ready'] ?? false) === true;
+    $telegram = ($raw['delivery'] ?? null) === 'telegram';
+    $required = $readiness;
+    if ($telegram) unset($required['oauth']);
+    $readiness['ready'] = !in_array(false, $required, true) && ($raw['readiness']['ready'] ?? false) === true;
     $statuses = ['disabled','not_ready','idle','running','failed','completed'];
     // Project only safe enums, booleans, IDs and validated dates. Worker diagnostic text stays private.
     $state = ['version'=>1, 'updatedAt'=>$updated !== null ? $raw['updatedAt'] : null,
         'fresh'=>$fresh, 'readiness'=>$readiness,
         'status'=>$fresh && in_array($raw['status'] ?? null, $statuses, true) ? $raw['status'] : 'not_ready'];
+    if ($telegram) $state['delivery'] = 'telegram';
     foreach (['lastPollAt','lastCompletedAt'] as $key) {
         $state[$key] = shorts_timestamp($raw[$key] ?? null) !== null ? $raw[$key] : null;
     }
@@ -81,20 +85,25 @@ function shorts_automation_history(?array $raw): array {
     if ($raw === null || !array_is_list($raw)) return [];
     $items = [];
     foreach ($raw as $item) {
-        if (!is_array($item) || ($item['status'] ?? '') !== 'completed'
+        if (!is_array($item)) continue;
+        $telegram = ($item['delivery'] ?? null) === 'telegram';
+        $youtubeId = $telegram ? null : shorts_automation_video_id($item['youtubeVideoId'] ?? null);
+        if (($item['status'] ?? '') !== 'completed'
             || !shorts_automation_video_id($item['sourceVideoId'] ?? null)
-            || !shorts_automation_video_id($item['youtubeVideoId'] ?? null)
+            || (!$telegram && $youtubeId === null)
             || shorts_timestamp($item['completedAt'] ?? null) === null
             || !is_string($item['title'] ?? null) || strlen($item['title']) > 2000) continue;
         $id = $item['id'] ?? null;
         if (!is_string($id) || !preg_match('/\A[A-Za-z0-9_-]{1,128}\z/D', $id)) continue;
-        $items[] = ['id'=>$id, 'title'=>$item['title'], 'status'=>'completed',
-            'sourceVideoId'=>$item['sourceVideoId'], 'youtubeVideoId'=>$item['youtubeVideoId'],
+        $entry = ['id'=>$id, 'title'=>$item['title'], 'status'=>'completed',
+            'sourceVideoId'=>$item['sourceVideoId'], 'youtubeVideoId'=>$youtubeId,
             'startedAt'=>shorts_timestamp($item['startedAt'] ?? null) !== null ? $item['startedAt'] : null,
             'completedAt'=>$item['completedAt'],
             'sourceUrl'=>'https://www.youtube.com/watch?v=' . $item['sourceVideoId'],
-            'youtubeUrl'=>'https://www.youtube.com/watch?v=' . $item['youtubeVideoId'],
+            'youtubeUrl'=>$telegram ? null : 'https://www.youtube.com/watch?v=' . $youtubeId,
             'reviewUrl'=>shorts_automation_review_url($item['reviewUrl'] ?? null)];
+        if ($telegram) $entry['delivery'] = 'telegram';
+        $items[] = $entry;
     }
     usort($items, fn($a, $b) => strcmp($b['completedAt'], $a['completedAt']));
     return array_slice($items, 0, 50);

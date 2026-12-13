@@ -60,7 +60,7 @@ Unknown/missing config/settings keys and incorrect JSON types are rejected, not 
 - Music ID: trusted current licensed CC0 catalog from existing `shorts-queue/capabilities.json`, plus `none`. UI receives IDs/labels only.
 - Background: existing `SHORTS_BACKGROUNDS` allowlist, default `sky`. AI design is automatic per video; this is the base setting.
 - Source is **fixed** church channel `UC7vxmV_X0FSKCuqj_N-soww`, matching `shorts-latest-lib.php`; it is provisioned by the worker, never UI-editable.
-- Candidate count is fixed 3, one best candidate chosen automatically; caption correction, AI design, render and private upload are automatic. Visibility is never configurable/public.
+- Candidate count is fixed 3, one best candidate chosen automatically; caption correction, AI design and render are automatic. In worker-selected `delivery: "telegram"` mode, new uploads are detected automatically, progress is reported in Telegram and the finished video is sent directly there without approval or YouTube upload. Legacy delivery uploads privately. Delivery is not a config option.
 
 ## Worker state contract and readiness
 
@@ -90,7 +90,7 @@ Worker writes:
 
 Statuses: `disabled`, `not_ready`, `idle`, `running`, `failed`, `completed`. Dates: UTC ISO timestamps (`Z` or `+00:00`, optional fractional seconds).
 
-Enable requires v1 state updated no more than 900 seconds ago, not in the future, **all five** dependency booleans true and `readiness.ready === true`. PHP re-reads state under `.lock` before save; missing/invalid/stale state rejects enabling with 409. Worker independently revalidates dependencies. Disable/valid option saves do not require readiness. A missing root or busy lock returns 503, never silently enables.
+Enable requires v1 state updated no more than 900 seconds ago, not in the future, `telegram`, `pipeline`, `discovery`, `storage` and `readiness.ready` strictly true. `oauth` must also be true unless top-level `state.delivery` is exactly `"telegram"`. PHP re-reads state under `.lock` before save; missing/invalid/stale state rejects enabling with 409. Worker independently revalidates dependencies. Disable/valid option saves do not require readiness. A missing root or busy lock returns 503, never silently enables.
 
 API output explicitly projects booleans/enums/IDs/validated dates and adds `fresh`. It omits worker diagnostic `error` and `activeTitle` rather than accidentally returning secrets in diagnostic strings. Allowed stage labels are `discovery`, `download`, `captions`, `selection`, `design`, `render`, `upload`, `notification`; unknown stages become null. No raw worker dictionaries or exception text are returned.
 
@@ -112,6 +112,8 @@ The client refreshes status on demand and every 60 seconds while the tab is visi
 Worker history records have exact fields:
 
 `id`, `sourceVideoId`, `title`, `status` (`completed`), `startedAt`, `completedAt`, `youtubeVideoId`, `reviewUrl`, `youtubeUrl`.
+
+Telegram records additionally carry `delivery: "telegram"`; `youtubeVideoId` and `youtubeUrl` are null. Delivery is evaluated per record, so legacy uploads retain their links even after switching modes.
 
 Worker list is oldest-first; UI projects/sorts newest-first and caps at 50 again. Failed attempts stay in worker state/durable ledger and Telegram failure notifications, not the completed list. Historical cleanup deletes **only old list records**: no YouTube delete, no source delete, no automatic media delete. Dedup survives list pruning. The UI displays this policy.
 

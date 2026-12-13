@@ -240,6 +240,13 @@ def _process_design(request, local, job_id, candidates, uid, gid, render_uid, re
                             value = validate_request(read_json(public, 'request.json'), revision, candidates)
                             current(request, local, value, candidates)
                             immutable(private, 'request.json', value, render_uid, render_gid)
+                            # The renderer cannot traverse the private site queue. Pass only
+                            # the validated exclusion IDs, never credentials or site paths.
+                            from queue_worker import atomic_json
+                            from music_catalog import excluded_ids
+                            atomic_json(private, 'music-exclusions.json',
+                                        {'version': 1, 'excluded': sorted(excluded_ids())},
+                                        render_uid, render_gid)
                             # Reserve per-project backend spend cap only after local validation.
                             from source_analysis import reserve_design
                             reserve_design(local, value, render_uid, render_gid)
@@ -321,7 +328,10 @@ def execute_design(job):
                             selected = next(row for row in candidates if row['id'] == value['candidateId'])
                             from source_analysis import restore_cached_transcript
                             transcript = restore_cached_transcript(job, local)
-                            catalog = catalogs()
+                            snapshot = read_json(directory, 'music-exclusions.json')
+                            if not isinstance(snapshot, dict):
+                                raise DesignError(FAILED)
+                            catalog = catalogs(exclusion_snapshot=snapshot)
                             body, model = prepare(transcript, selected, value['candidateOverrides'], catalog)
                             from ai_provider import require_configured
                             require_configured()

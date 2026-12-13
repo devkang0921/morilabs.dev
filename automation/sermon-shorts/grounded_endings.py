@@ -66,8 +66,10 @@ Copy salient source words into the Korean prose, not only the private evidence.
 Only speaker_affirmed_conclusion is allowed: do not reverse a negation, turn a
 warning into a promise, or present an opponent's claim as truth. Do not add claims
 of healing, success, salvation, doctrine, or Bible quotations absent from evidence.
-Private cards have title and body; title is one short line, body has 1–3 complete
-restrained Korean sentences, EACH separated by exactly one blank line (\\n\\n), ending in punctuation.
+Private cards have title and body; title is one short line. Prefer two concise, complete
+Korean sentences per card. Use one complete sentence if necessary for evidence or clarity.
+Never invent content, repeat a claim, or add filler to reach two sentences.
+Separate sentences by exactly one blank line (\\n\\n), ending each in punctuation.
 Write each card ONCE in grounding.cards (title+body <=300 characters combined).
 Do not concatenate multiple headings/cards in one body. The design object contains
 only backgroundId/musicId/musicStartSeconds/reason. The server derives the public

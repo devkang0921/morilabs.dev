@@ -119,6 +119,10 @@ def excluded_ids(queue=None):
         if not stat.S_ISREG(info.st_mode) or info.st_size > 2_000_000:
             raise ValueError('invalid_music_exclusion_ledger')
         value = json.load(stream)
+    return validate_exclusions(value)
+
+
+def validate_exclusions(value):
     if (not isinstance(value, dict) or set(value) != {'version', 'excluded'} or
             type(value['version']) is not int or value['version'] != 1 or
             not isinstance(value['excluded'], list) or
@@ -159,8 +163,9 @@ def suitability_rank(identity, row):
             not bool(re.search(r'\bpiano\b', text, re.I)), identity)
 
 
-def eligible_tracks(queue=None):
-    excluded = excluded_ids(queue)
+def eligible_tracks(queue=None, *, exclusion_snapshot=None):
+    excluded = (excluded_ids(queue) if exclusion_snapshot is None
+                else validate_exclusions(exclusion_snapshot))
     ranked = []
     for identity, row in tracks().items():
         if identity in excluded:

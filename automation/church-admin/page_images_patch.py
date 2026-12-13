@@ -1,0 +1,58 @@
+"""Narrow page-image patch usable after the canonical builder or on an audited live copy.
+Never replaces statistics, authentication, navigation, or shorts sections.
+"""
+import re
+
+
+def patch_admin(admin):
+    if 'data-page-images="news"' in admin:
+        raise ValueError('Page image patch already installed')
+    # Replace only each fixed-slot pane body, stopping at the next sibling pane.
+    start = admin.index('<div class="tab-pane fade" id="news" role="tabpanel">')
+    end = admin.index('\n</section>', start)
+    tail = admin[start:end]
+    closing = tail.rfind('</div>')
+    closing = tail.rfind('</div>', 0, closing)
+    # Original block closes tab-content and outer container after popup pane.
+    panes = '\n'.join(
+        f'<div class="tab-pane fade" id="{page}" role="tabpanel">'
+        f'<div class="content-card" data-page-images="{page}">이미지를 불러오는 중…</div></div>'
+        for page in ('news', 'prayer', 'mercy', 'popup'))
+    if tail.count('class="tab-pane fade"') != 4:
+        raise ValueError('Image pane boundaries changed; manually inspect before patching')
+    admin = admin[:start] + panes + '\n' + tail[closing:] + admin[end:]
+    # Retain the surrounding callback/statistics; page image loading has its own endpoint.
+    start = admin.index('if (data.content && data.content.length > 0)')
+    end = admin.index('\n\t\t\t\t\t\t\t\t\t\t\t\t}', start)
+    admin = admin[:start] + '// Page images load through admin-page-images.js.' + admin[end:]
+    start = admin.index('\t\t// === 3. 데이터 저장 ===')
+    end = admin.index('\n\t\tfunction chooseAction()', start)
+    admin = admin[:start] + '\t\t// Page image saving is owned by admin-page-images.js.\n' + admin[end:]
+    admin = admin.replace('</head>', '<link rel="stylesheet" href="/DKEngine/admin-page-images.css">\n</head>', 1)
+    admin = admin.replace('</body>', '<script src="/DKEngine/admin-page-images.js"></script>\n</body>', 1)
+    return admin
+
+
+def patch_ajax(ajax):
+    old = "['insert', 'matchedData', 'get_visitor_stats']"
+    if ajax.count(old) != 1:
+        raise ValueError('AJAX action allowlist changed; inspect before patching')
+    ajax = ajax.replace(old, "['insert', 'matchedData', 'get_visitor_stats', 'page_images_load', 'page_images_save']", 1)
+    start = ajax.index("if ($_POST['action'] === 'insert') {")
+    end = ajax.index("include __DIR__ . '/DK.php';", start)
+    validation = ajax[start:end]
+    last_brace = validation.rfind('}')
+    validation = validation[:last_brace] + "    admin_fail(409, '이전 관리자 화면입니다. 새로고침 후 다시 저장해 주세요.');\n" + validation[last_brace:]
+    ajax = ajax[:start] + validation + ajax[end:]
+    start = ajax.index("\t\tcase 'insert':")
+    end = ajax.index("        case 'matchedData':", start)
+    ajax = ajax[:start] + """        case 'insert':
+            admin_fail(409, '이전 관리자 화면입니다. 새로고침 후 다시 저장해 주세요.');
+            break;
+        case 'page_images_load':
+        case 'page_images_save':
+            require_once __DIR__ . '/admin-page-images.php';
+            page_images_endpoint($db);
+            break;
+""" + ajax[end:]
+    return ajax

@@ -53,4 +53,4 @@ class BodyFontTests(unittest.TestCase):
             for size in (24, 120, 180):
                 write_ass(ass, '말씀', title=True, font_size=size)
                 self.assertIn(f'NanumGothic,{size},', ass.read_text())
-                self.assertIn(r'\pos(540,326)', ass.read_text())
+                self.assertIn(r'\pos(540,388)', ass.read_text())

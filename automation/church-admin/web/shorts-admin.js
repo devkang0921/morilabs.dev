@@ -716,7 +716,7 @@
             if (bold) y += gap;
         }
     }
-    function drawPreview(text, canvas, context, image = backgroundImage, fontId = null, fontSize = 65, intro = false, endingTitle) {
+    function drawPreview(text, canvas, context, image = backgroundImage, fontId = null, fontSize = 76, intro = false, endingTitle) {
         context.clearRect(0, 0, canvas.width, canvas.height);
         if (!image) return;
         const scale = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
@@ -733,7 +733,7 @@
             drawEndingText(endingTitle, text, canvas, context, family, fontSize, draft.endingTextAlign);
             return;
         }
-        // Render coordinates use the 1080px-wide frame; new ending bodies default to 65px.
+        // Render coordinates use the 1080px-wide frame; new ending bodies default to 76px.
         let size = fontSize * canvas.width / 1080;
         let lines;
         do {
@@ -769,8 +769,26 @@
             context.fillText(introChurchName, 96 * sx, 170 * sy, 500 * sx);
             context.textAlign = 'right';
             const date = form.elements.sourcePublishedDate.value;
-            if (date) context.fillText(date, 984 * sx, 170 * sy);
+            if (date) context.fillText(date.replace(/-/g, "."), 984 * sx, 170 * sy);
         }
+    }
+    // Parse only at import, never when restoring or saving an edited draft.
+    function importVideo(video) {
+        let title = video.title.trim();
+        let date = publishedDateInSeoul(video.publishedAt);
+        const prefix = /^(\d{2})(\d{2})(\d{2})\s+/.exec(title);
+        if (prefix) {
+            const iso = `20${prefix[1]}-${prefix[2]}-${prefix[3]}`;
+            const day = new Date(`${iso}T00:00:00Z`);
+            if (Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === iso) {
+                date = iso;
+                title = title.slice(prefix[0].length);
+            }
+        }
+        form.elements.title.value = Array.from(title).slice(0, 100).join('');
+        form.elements.youtubeUrl.value = video.youtubeUrl;
+        form.elements.sourcePublishedDate.value = date;
+        changed(); previewIntro(); sourceFields(); refreshBodyHeaders();
     }
     function publishedDateInSeoul(value) {
         if (typeof value !== 'string' || !value.trim()) return '';
@@ -844,14 +862,63 @@
         if (currentJob.status !== 'awaiting_selection' || selected?.candidateIds.length !== 1 || unsavedCaptions.size) return false;
         return target === 2 || target === 4;
     }
+    const editRoutes = [
+        ['장면 선택', 3, 'scene'], ['자막 수정', 3, 'captions'], ['디자인', 2, 'design'],
+        ['음악', 2, 'music'], ['미리보기', 4, 'preview']
+    ];
+    if (window.adminAutomation === true) {
+        window.openShortsAutomationEdit = async sourceId => {
+            if (busy || !initialized) throw new Error('다른 작업이 끝나면 다시 시도해 주세요.');
+            busy = true;
+            try {
+                await saveBeforeLeaving();
+                const result = await post('reeditAutomation', {sourceId});
+                createStatus.textContent = '';
+                applyProject(result.draft); showEditor(true); selectSubTab(0);
+                $('shorts-edit-state').focus();
+                await refreshQueue();
+            } finally { busy = false; updateNavigation(); }
+        };
+        for (const [label, target, route] of editRoutes) {
+            const button = node('button', 'shorts-button', label); button.type = 'button';
+            button.addEventListener('click', () => {
+                if (button.disabled || busy || !canVisit(target)) return;
+                setStep(target);
+                if (route === 'captions') $('shorts-candidates').querySelector('.selected .shorts-caption-editor button')?.click();
+                else if (route === 'music') $('shorts-music-summary').click();
+                else $(route === 'scene' ? 'shorts-candidates' : `shorts-step-${target}`).scrollIntoView({block:'start'});
+            });
+            $('shorts-edit-buttons').append(button);
+        }
+    }
+    function updateEditRoutes() {
+        if (window.adminAutomation !== true) return;
+        const show = draft.cloneFromAutomation === true && !['rendering','completed'].includes(currentJob?.status);
+        $('shorts-edit-routes').hidden = !show;
+        if (!show) return;
+        const ready = canVisit(2);
+        $('shorts-edit-state').textContent = ready
+            ? `자동 제작 편집본 · 장면 ${selected.candidateIds[0]} 선택 · 원본 보존`
+            : unsavedCaptions.size ? '수정한 자막을 먼저 저장해 주세요.'
+            : ['failed','canceled'].includes(currentJob?.status) ? '편집 자료를 열지 못했습니다. 작업 상태를 확인해 주세요.'
+            : '선택한 장면과 자막을 복원하고 있습니다…';
+        editRoutes.forEach(([, target, route], index) => {
+            const button = $('shorts-edit-buttons').children[index];
+            button.disabled = busy || !ready;
+            button.setAttribute('aria-current', String(step === target && !['captions','music'].includes(route)));
+        });
+    }
     function updateNavigation() {
+        updateEditRoutes();
         for (let index = 1; index <= 4; index++) {
             const button = $(`shorts-go-${index}`);
             button.disabled = !initialized || busy || !canVisit(index);
             button.title = button.disabled ? '앞 단계의 준비를 먼저 완료해 주세요.' : '이 단계로 이동';
         }
         $('shorts-next-final').disabled = !canVisit(4);
-        $('shorts-submit').disabled = busy || preparationPending() || !canVisit(4) || currentJob?.status !== 'awaiting_selection';
+        const completed = currentJob?.status === 'completed';
+        $('shorts-submit').textContent = currentJob?.status === 'rendering' ? '최종 영상 제작 중…' : '최종 영상 제작 시작';
+        $('shorts-submit').disabled = busy || currentJob?.rerenderPending || (!completed && (preparationPending() || !canVisit(4) || currentJob?.status !== 'awaiting_selection'));
         $('shorts-body-preparation').hidden = currentJob?.status !== 'awaiting_selection';
         $('shorts-body-render').hidden = true;
         const selectedIndex = currentJob?.candidates?.findIndex(candidate => selected?.candidateIds.includes(candidate.id)) ?? -1;
@@ -981,10 +1048,7 @@
                     if (busy || pendingSaves) return;
                     latestGeneration++;
                     latestButton.disabled = false;
-                    form.elements.title.value = Array.from(video.title).slice(0, 100).join('');
-                    form.elements.youtubeUrl.value = video.youtubeUrl;
-                    form.elements.sourcePublishedDate.value = publishedDateInSeoul(video.publishedAt);
-                    changed(); previewIntro(); sourceFields();
+                    importVideo(video);
                     videoDialog.close();
                     await saveDraft();
                 });
@@ -1012,10 +1076,7 @@
             }
             if (version === revision && !busy && !pendingSaves
                 && (explicit || (eligible && !form.elements.title.value && !form.elements.youtubeUrl.value))) {
-                form.elements.title.value = Array.from(video.title).slice(0, 100).join('');
-                form.elements.youtubeUrl.value = video.youtubeUrl;
-                form.elements.sourcePublishedDate.value = publishedDateInSeoul(video.publishedAt);
-                changed(); previewIntro(); sourceFields();
+                importVideo(video);
                 if (explicit) await saveDraft();
                 if (generation === latestGeneration) {
                     status.textContent = '순천더교회 최신 영상의 링크와 제목을 불러왔습니다. 필요하면 수정해 주세요.';
@@ -1611,7 +1672,7 @@
     function bodyTextUnits(text) {
         return Array.from(text.normalize('NFC')).reduce((sum, char) => sum + (char.codePointAt(0) > 255 ? 2 : 1), 0);
     }
-    function bodyTitleLayout(value, measure = null, requestedSize = null) {
+    function bodyTitleLayout(value, measure = null, requestedSize = null, height = 480) {
         const original = typeof value === 'string' ? value.normalize('NFC').replace(/\r\n?/g, '\n').trim() : '';
         const paragraphs = original.split('\n').map(line => line.replace(/[^\S\n]+/g, ' ').trim());
         const text = paragraphs.join('\n');
@@ -1620,7 +1681,7 @@
         for (let size = requestedSize ?? 180; size >= 24; size -= 2) {
             const fits = paragraphs.every(line => Math.max(bodyTextUnits(line) * size * 0.55,
                 measure ? measure(line, size) : 0) <= 920);
-            if (fits && paragraphs.length * size * 1.3 <= 480) return {text, size};
+            if (fits && paragraphs.length * size * 1.3 <= height) return {text, size};
         }
         let lines = [];
         for (let size = requestedSize ?? 180; size >= 24; size -= 2) {
@@ -1637,11 +1698,39 @@
                 }
                 lines.push(line.trim());
             }
-            if (lines.length <= Math.max(3, paragraphs.length) && lines.length * size * 1.3 <= 480) {
+            if (lines.length <= Math.max(3, paragraphs.length) && lines.length * size * 1.3 <= height) {
                 return {text:lines.join('\n'), size};
             }
         }
         return {text:lines.join('\n'), size:24};
+    }
+    function refreshBodyHeaders() {
+        captionDisplays.forEach(refresh => refresh());
+        fitSequenceBody();
+    }
+    function fitBodyHeader(title, date, church, context, family, scale) {
+        const value = form.elements.sourcePublishedDate.value;
+        const hasHeader = value || introChurchName;
+        const height = hasHeader ? 356 : 480;
+        const layout = bodyTitleLayout(form.elements.title.value, (text, size) => {
+            context.font = `${size}px "${family}", sans-serif`;
+            return context.measureText(text).width;
+        }, bodyTitleFontSize, height);
+        title.textContent = layout.text;
+        title.style.fontFamily = church.style.fontFamily = date.style.fontFamily = `"${family}", sans-serif`;
+        title.style.fontSize = `${layout.size * scale}px`;
+        title.style.lineHeight = '1.3';
+        // Reserve y=210..566 for titles with a header, below the intro's date baseline at 170.
+        title.style.top = `${(hasHeader ? 388 : 326) / 1920 * 100}%`;
+        title.style.maxHeight = `${height * scale}px`;
+        date.hidden = !value;
+        date.textContent = value.replace(/-/g, ".");
+        date.style.fontSize = `${48 * scale}px`;
+        church.hidden = !introChurchName;
+        church.textContent = introChurchName;
+        context.font = `48px "${family}", sans-serif`;
+        const width = context.measureText(introChurchName).width;
+        church.style.fontSize = `${48 * scale * Math.min(1, 500 / Math.max(1, width))}px`;
     }
     function fitSequenceBody() {
         const title = $('shorts-sequence-title');
@@ -1651,15 +1740,7 @@
         const scale = width / 1080;
         const family = fontFamilies[fontSelect.value] || fontFamilies['nanum-gothic'];
         const context = sequenceSlide.getContext('2d');
-        const layout = bodyTitleLayout(form.elements.title.value || draft.title || '', (text, size) => {
-            context.font = `${size}px "${family}", sans-serif`;
-            return context.measureText(text).width;
-        }, bodyTitleFontSize);
-        title.textContent = layout.text;
-        title.style.fontFamily = `"${family}", sans-serif`;
-        title.style.fontSize = `${layout.size * scale}px`;
-        title.style.lineHeight = '1.3';
-        title.style.maxHeight = `${480 * scale}px`;
+        fitBodyHeader(title, $('shorts-sequence-date'), $('shorts-sequence-church'), context, family, scale);
         sequenceCaptions.style.fontFamily = `"${family}", sans-serif`;
         sequenceCaptions.style.fontSize = `${bodyCaptionFontSize * scale}px`;
         sequenceCaptions.style.lineHeight = '1.3';
@@ -1726,7 +1807,8 @@
         sequenceSlide.hidden = token === 'body'; sequenceSlide.style.display = token === 'body' ? 'none' : 'block';
         sequenceCaptions.hidden = token !== 'body'; sequenceCaptions.textContent = '';
         $('shorts-sequence-title').hidden = token !== 'body';
-        $('shorts-sequence-title').textContent = form.elements.title.value || draft.title || '';
+        $('shorts-sequence-date').hidden = true;
+        $('shorts-sequence-church').hidden = true;
         $('shorts-sequence-status').textContent = token ? `${sequenceIndex + 1}/${sequenceOrder.length} · ${token === 'body' ? `본편 · ${selected.speed}배` : `${token === 'intro' ? '인트로' : '엔딩'} · ${sequenceLengths()[sequenceIndex]}초`}` : '선택한 영상이 없습니다.';
         if (token === 'body') {
             sequenceVideo.currentTime = offset * (Number(selected.speed) || 1.2);
@@ -2093,7 +2175,7 @@
         }
     });
     setInterval(pollAiDesign, 2500);
-    function addSlide(value = '', focus = false, backgroundId = null, fontId = null, fontSize = 65, durationSeconds = null, transition = null, title) {
+    function addSlide(value = '', focus = false, backgroundId = null, fontId = null, fontSize = 76, durationSeconds = null, transition = null, title) {
         if (slides.children.length >= 10) return;
         const parts = endingParts(value, title);
         let headingText = parts.title;
@@ -2153,7 +2235,7 @@
         row.renderPreview = () => {
             heading.textContent = `엔딩 · ${durationSeconds ?? endingDurationSeconds}초`;
             drawPreview(input.value, slideCanvas, slideCanvas.getContext('2d'),
-                photo.value ? image : backgroundImage, fontId, fontSize ?? 65, false, headingText);
+                photo.value ? image : backgroundImage, fontId, fontSize ?? 76, false, headingText);
             if (activeCard === row) renderCardDialog();
         };
         row.cardText = () => input.value;
@@ -2239,7 +2321,7 @@
         if (busy) return;
         endingFont.value = fontSelect.value || 'nanum-gothic';
         commonIntroSize.value = String(introStyle.fontSize);
-        endingSize.value = String(slides.children[0]?.fontSize() ?? 65);
+        endingSize.value = String(slides.children[0]?.fontSize() ?? 76);
         endingBackground.value = backgrounds[backgroundIndex].id;
         commonIntroDuration.value = String(introStyle.durationSeconds);
         commonEndingDuration.value = String(endingDurationSeconds);
@@ -2311,7 +2393,7 @@
         const intro = activeCard === 'intro';
         drawPreview(intro ? form.elements.title.value : activeCard.cardText(), target, target.getContext('2d'),
             intro ? (introStyle.backgroundId ? introImage : backgroundImage) : activeCard.cardImage(),
-            intro ? introStyle.fontId : activeCard.fontId(), intro ? introStyle.fontSize : activeCard.fontSize() ?? 65,
+            intro ? introStyle.fontId : activeCard.fontId(), intro ? introStyle.fontSize : activeCard.fontSize() ?? 76,
             intro, intro ? undefined : activeCard.cardTitle());
     }
     function openCard(card, opener) {
@@ -2329,7 +2411,7 @@
         cardFont.value = (intro ? introStyle.fontId : card.fontId()) || '';
         cardSize.max = intro ? '200' : '120';
         $('shorts-card-size-label').textContent = `글자 크기 (32–${cardSize.max})`;
-        cardSize.value = String(intro ? introStyle.fontSize : card.fontSize() ?? 65);
+        cardSize.value = String(intro ? introStyle.fontSize : card.fontSize() ?? 76);
         cardBackground.value = (intro ? introStyle.backgroundId : card.backgroundId()) || '';
         cardDuration.value = String(intro ? introStyle.durationSeconds : card.durationSeconds() ?? '');
         cardDuration.placeholder = String(endingDurationSeconds);
@@ -2371,7 +2453,7 @@
             form.elements.sourcePublishedDate.value = cardDate.value;
             form.elements.title.value = Array.from(cardText.value.replace(/\r\n?/g, '\n')).slice(0, 100).join('');
             if (previous !== style.backgroundId) loadIntroPhoto();
-            previewIntro();
+            previewIntro(); refreshBodyHeaders();
         } else activeCard.updateCard(cardText.value, style, cardTitle.value);
         loadCardFont(style.fontId); renderOrder(); renderCardDialog();
         $('shorts-card-status').textContent = '변경사항이 반영되었습니다.';
@@ -2422,15 +2504,15 @@
         changed(); cardDialog.close();
     });
     cardDialog.addEventListener('close', () => {
-        cardSize.value = String(activeCard === 'intro' ? introStyle.fontSize : activeCard?.fontSize() ?? 65);
+        cardSize.value = String(activeCard === 'intro' ? introStyle.fontSize : activeCard?.fontSize() ?? 76);
         activeCard = null; cardOpener?.focus();
     });
     $('shorts-add-slide').addEventListener('click', () => { addSlide('', true); changed(); });
     ['shorts-prev-background', 'shorts-random-background', 'shorts-next-background'].forEach(id => {
         $(id)?.addEventListener('click', changed);
     });
-    form.elements.title.addEventListener('input', changed);
-    form.elements.sourcePublishedDate.addEventListener('input', () => { changed(); previewIntro(); });
+    form.elements.title.addEventListener('input', () => { changed(); refreshBodyHeaders(); });
+    form.elements.sourcePublishedDate.addEventListener('input', () => { changed(); previewIntro(); refreshBodyHeaders(); });
     introEnabled.addEventListener('change', changed);
     form.elements.youtubeUrl.addEventListener('input', changed);
     function saveDraft(includeFile = false) {
@@ -2494,7 +2576,7 @@
     async function post(action, values = {}) {
         const generation = projectGeneration;
         const project = draft.projectId ? {projectId:draft.projectId, projectRevision:draft.projectRevision} : {};
-        if (['newProject','reedit','dismiss'].includes(action)) Object.keys(project).forEach(key => delete project[key]);
+        if (['newProject','reedit','reeditAutomation','dismiss'].includes(action)) Object.keys(project).forEach(key => delete project[key]);
         const result = await request(endpoint, {method:'POST', headers:{'X-CSRF-Token':window.adminCsrf},
             body:new URLSearchParams({action, ...project, ...values})});
         if (generation === projectGeneration && result.projectRevision !== undefined) draft.projectRevision = result.projectRevision;
@@ -2573,6 +2655,12 @@
     form.addEventListener('submit', event => {
         event.preventDefault();
         if (step !== 4) return;
+        if (busy || $('shorts-submit').disabled) return;
+        if (currentJob?.status === 'completed') {
+            if (!window.confirm('현재 편집 설정을 저장하고 최종 영상을 다시 제작할까요? 기존 완성 영상은 보존됩니다. 새 영상은 자동 업로드하지 않습니다.')) return;
+            task($('shorts-submit'), rerenderCompleted);
+            return;
+        }
         task($('shorts-submit'), finalizeDesign);
     });
     function optionSelect(label, options, value, update) {
@@ -2638,6 +2726,9 @@
         });
     }
     function captionEditor(item, candidate, video, display, synchronize, card, speedControl, frame, title) {
+        const date = node('div', 'shorts-body-date');
+        const church = node('div', 'shorts-body-church');
+        frame.append(date, church);
         const wrapper = node('div', 'shorts-caption-editor');
         const launch = node('button', 'shorts-button', '타임스탬프 자막 검수 · 수정'); launch.type = 'button';
         launch.setAttribute('aria-haspopup', 'dialog');
@@ -2722,11 +2813,7 @@
             cues().forEach((cue, index) => fields[index].row.classList.toggle('active', currentTime >= cue.start && currentTime < cue.end));
             const scale = (frame.clientWidth || frame.getBoundingClientRect().width || 280) / 1080;
             const family = fontFamilies[fontSelect.value] || fontFamilies['nanum-gothic'];
-            const titleLayout = bodyTitleLayout(form.elements.title.value || draft.title || '', (text, size) => {
-                context.font = `${size}px "${family}", sans-serif`; return context.measureText(text).width;
-            }, bodyTitleFontSize);
-            title.textContent = titleLayout.text; title.style.fontFamily = `"${family}", sans-serif`;
-            title.style.fontSize = `${titleLayout.size * scale}px`;
+            fitBodyHeader(title, date, church, context, family, scale);
             display.style.fontFamily = `"${family}", sans-serif`;
             display.style.fontSize = `${bodyCaptionFontSize * scale}px`;
             const style = window.getComputedStyle ? window.getComputedStyle(display) : null;
@@ -2773,7 +2860,8 @@
             const field = {row};
             for (const [key, label] of [['start', '시작(초)'], ['end', '종료(초)']]) {
                 const wrapper = node('label', '', label), input = node('input', '');
-                input.type = 'number'; input.min = '0'; input.max = String(candidate.durationSeconds); input.step = '0.01';
+                // Preserve fractional ASR timestamps; hundredth-second steps block the parent form submission.
+                input.type = 'number'; input.min = '0'; input.max = String(candidate.durationSeconds); input.step = 'any';
                 input.value = String(cue[key]); input.disabled = savingCaptions;
                 input.addEventListener('input', edited); wrapper.append(input); times.append(wrapper); field[key] = input;
             }
@@ -2952,7 +3040,7 @@
             failed:'YouTube 업로드 실패',not_configured:'YouTube 연결 필요 · 업로드되지 않았습니다.',disabled:'자동 업로드 안 함'};
         $('shorts-upload-status').textContent = upload ? (uploadLabels[upload.status] || '업로드 상태 확인 중') + (upload.error ? ` · ${upload.error}` : '') : '';
         $('shorts-auto-upload').disabled = !youtubeUploadConfigured || ['rendering','completed'].includes(item.status);
-        $('shorts-submit').disabled = ['rendering','completed'].includes(item.status);
+        $('shorts-submit').disabled = item.status === 'rendering';
 
         const labels = {source_ready:'영상 다운로드 완료 · AI 분석을 눌러 주세요',queued:'작업 대기',analyzing:'AI 구간 분석 중',awaiting_selection:'미리보기 3개 준비 완료',rendering:'최종 영상 제작 중',completed:'제작 완료',failed:'작업 실패',canceled:'제작이 취소되었습니다.'};
         finalizing = item.status === 'rendering';
@@ -3072,7 +3160,7 @@
         storyboardOrder = [];
         slides.replaceChildren(); (draft.endingTexts || []).forEach((text, index) =>
             addSlide(text, false, draft.endingBackgroundIds?.[index] ?? null,
-                draft.endingFontIds?.[index] ?? null, draft.endingFontSizes?.[index] ?? 65,
+                draft.endingFontIds?.[index] ?? null, draft.endingFontSizes?.[index] ?? 76,
                 draft.endingDurations?.[index] ?? (draft.endingDurationSeconds == null && draft.endingTransitions?.[index] != null
                     && draft.endingTransitions[index] !== transitionEffect
                     ? defaultDuration(false, draft.endingTransitions[index]) : null),
@@ -3226,6 +3314,19 @@
     $('shorts-finalize').addEventListener('click', () => {
         if (canVisit(2)) setStep(2);
     });
+    async function rerenderCompleted() {
+        if (selected?.candidateIds.length !== 1 || !draft.id) throw new Error('장면 하나를 선택해 주세요.');
+        if (unsavedCaptions.size) throw new Error('수정한 자막을 먼저 저장해 주세요.');
+        if (!validSpeed(selected.speed)) throw new Error('속도는 1~1.8배, 0.1배 단위로 선택해 주세요.');
+        stopSequence();
+        await saveDraft();
+        const result = await post('rerenderCompleted', {id:draft.id});
+        applyProject(result.draft);
+        finalizing = true;
+        setStep(4);
+        await refreshQueue();
+        createStatus.textContent = '저장된 편집 설정으로 다시 제작합니다. 기존 완성 영상은 보존되며 자동 업로드하지 않습니다. 브라우저를 닫아도 계속됩니다.';
+    }
     async function finalizeDesign() {
         if (selected?.candidateIds.length !== 1 || !draft.id) throw new Error('장면 하나를 선택해 주세요.');
         if (unsavedCaptions.size) throw new Error('수정한 자막을 먼저 저장해 주세요.');

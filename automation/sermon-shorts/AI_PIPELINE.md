@@ -76,7 +76,7 @@ OpenRouter, requests, or dotenv package is required. Set `AI_PROVIDER=openrouter
   an assumed OpenAI-only Whisper endpoint. Both stages use `OPENROUTER_API_KEY`;
   an OpenAI account/key is not required. The upstream model is open-source Whisper.
   Missing/malformed timestamp segments fail explicitly; timestamps are never invented.
-* `https://openrouter.ai/api/v1/responses`: `openai/gpt-4.1-mini` by default,
+* `https://openrouter.ai/api/v1/responses`: `openai/gpt-4.1` by default,
   strict JSON schema, `provider.require_parameters:true`, `store:false`.
   The entire timed transcript is analyzed to select three coherent, distinct,
   non-overlapping complete thoughts; source bounds and non-overlap are validated.
@@ -134,7 +134,8 @@ successfully verified**. Error responses never include provider payload bodies.
   the provider's 25 MB upload limit. Each FFmpeg extraction is capped at 10 minutes.
   Timestamped usable YouTube captions are preferred; otherwise actual ASR runs.
 * Maximum response body: 8 MiB; analysis transcript: 900 KB; selection output:
-  2,500 tokens. Network socket timeout 180 seconds; at most three attempts for
+  2,500 tokens. Network socket timeout 180 seconds; selection submits only once.
+  Transcription uses at most three attempts for
   timeout/429/transient server errors; bounded Retry-After/backoff. Redirects are
   disabled for provider requests. `store:false` is not a guarantee of zero provider
   retention; provider policies and approved audio/transcript transfer still apply.

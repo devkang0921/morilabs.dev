@@ -34,6 +34,25 @@ foreach ([null, [], array_merge($readyState, ['updatedAt'=>gmdate('Y-m-d\TH:i:s\
     array_merge($readyState, ['readiness'=>['ready'=>true]])] as $bad) {
     check(!shorts_automation_state($bad)['readiness']['ready'], 'missing invalid stale readiness fail closed');
 }
+$telegramState = $readyState + ['delivery'=>'telegram'];
+$telegramState['readiness']['oauth'] = false;
+$projected = shorts_automation_state($telegramState);
+check($projected['delivery'] === 'telegram' && !$projected['readiness']['oauth'] && $projected['readiness']['ready'], 'telegram only skips oauth');
+foreach (['telegram','pipeline','discovery','storage','ready'] as $gate) {
+    $bad = $telegramState;
+    $bad['readiness'][$gate] = false;
+    check(!shorts_automation_state($bad)['readiness']['ready'], 'telegram requires '.$gate);
+}
+foreach ([null,'Telegram','unknown',true] as $mode) {
+    $bad = $telegramState;
+    $bad['delivery'] = $mode;
+    check(!shorts_automation_state($bad)['readiness']['ready'], 'only exact telegram bypasses oauth');
+}
+$bad = $telegramState;
+unset($bad['delivery']);
+check(!shorts_automation_state($bad)['readiness']['ready'], 'legacy requires oauth');
+check(!shorts_automation_state($telegramState, time()+901)['readiness']['ready'], 'telegram requires fresh state');
+check(shorts_automation_config($defaults + ['delivery'=>'telegram'], $autoMusic) === null, 'delivery is worker only');
 $records = [];
 for ($i=0; $i<55; $i++) $records[] = ['id'=>'auto-'.$i, 'sourceVideoId'=>'abcdefghijk',
     'youtubeVideoId'=>'12345678901', 'title'=>'Sermon '.$i, 'status'=>'completed',
@@ -41,6 +60,15 @@ for ($i=0; $i<55; $i++) $records[] = ['id'=>'auto-'.$i, 'sourceVideoId'=>'abcdef
     'reviewUrl'=>'javascript:alert(1)','token'=>'private-secret'];
 $history = shorts_automation_history($records);
 $autoOutputId = 'auto-'.str_repeat('a',24).'-analysis';
+$localReview = '/DKEngine/shorts-review.php?action=video&id='.$autoOutputId;
+$telegramRecord = array_merge($records[1], ['delivery'=>'telegram', 'youtubeVideoId'=>null, 'youtubeUrl'=>null,
+    'reviewUrl'=>'https://untrusted.invalid'.$localReview]);
+$mixed = shorts_automation_history([$records[0], $telegramRecord]);
+check(count($mixed) === 2 && $mixed[0]['delivery'] === 'telegram' && $mixed[0]['youtubeVideoId'] === null
+    && $mixed[0]['youtubeUrl'] === null && $mixed[0]['reviewUrl'] === $localReview
+    && $mixed[1]['youtubeUrl'] === 'https://www.youtube.com/watch?v=12345678901', 'mixed local telegram and private history');
+check(shorts_automation_history([array_merge($telegramRecord, ['delivery'=>'unknown'])]) === [], 'non-telegram requires upload ID');
+check(shorts_automation_history([$records[0] + ['delivery'=>'telegram']])[0]['reviewUrl'] === null, 'telegram rejects unsafe review');
 check(shorts_is_automation_output($autoOutputId) && !shorts_is_automation_output('job_123'), 'reserved automation output namespace');
 check(shorts_automation_review_url('https://untrusted.invalid/DKEngine/shorts-review.php?action=video&id='.$autoOutputId)
     === '/DKEngine/shorts-review.php?action=video&id='.$autoOutputId, 'review canonical same-origin authenticated route');
@@ -72,7 +100,7 @@ foreach ([[false,'automation',401],[true,'full',403],[true,'shorts',403],[true,'
         . '$testLogin='.var_export($login,true).';$testExpired=false;' . $session . substr($automationPanel,5);
     [$exit,$out,$err] = subprocess($code);
     check($exit === 0 && $err === '' && str_contains($out,'|STATUS='.$status), 'automation panel direct role guard '.$role.' '.$status.' '.$err);
-    check(str_contains($out,'AUTOMATION · PRIVATE UPLOAD') === ($status === 200), 'automation panel markup private');
+    check(str_contains($out,'id="shorts-automation-delivery"') === ($status === 200), 'automation panel markup private');
 }
 $autoNodes = ['fixture://automation'=>['mode'=>0040700],
     'fixture://automation/state.json'=>['mode'=>0100600,'data'=>json_encode($readyState)],

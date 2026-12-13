@@ -63,7 +63,7 @@ class DesignProviderTests(unittest.TestCase):
             with patch.dict(os.environ, {'AI_PROVIDER': provider}, clear=True):
                 self.assertEqual(ai_provider.model('design'), expected)
                 self.assertEqual(ai_provider.model('selection'),
-                                 'gpt-4.1-mini' if provider == 'openai' else 'openai/gpt-4.1-mini')
+                                 'gpt-4.1-mini' if provider == 'openai' else 'openai/gpt-4.1')
                 self.assertEqual(ai_provider.model('transcription'),
                                  'whisper-1' if provider == 'openai' else 'openai/whisper-large-v3')
                 with patch.dict(os.environ, {provider.upper() + '_DESIGN_MODEL': 'custom-model'}):
@@ -245,6 +245,20 @@ class DesignQueueTests(unittest.TestCase):
 
     def state(self):
         return json.loads((self.revision_dir / 'status.json').read_text())
+
+    def test_design_executor_uses_only_validated_music_snapshot(self):
+        from music_catalog import eligible_tracks
+        with patch('music_catalog.excluded_ids', return_value={'cc0-one'}):
+            self.assertTrue(self.process())
+        snapshot = bridge.catalogs.call_args.kwargs['exclusion_snapshot']
+        self.assertEqual(snapshot, {'version': 1, 'excluded': ['cc0-one']})
+        with patch('music_catalog.excluded_ids', side_effect=PermissionError), \
+                patch('music_catalog.tracks', return_value={'cc0-one': {'durationSeconds': 50}}), \
+                patch('music_catalog.suitability_rank', return_value=(1,)):
+            self.assertEqual(eligible_tracks(exclusion_snapshot=snapshot), {})
+            self.assertIn('cc0-one', eligible_tracks(exclusion_snapshot={'version': 1, 'excluded': []}))
+            with self.assertRaises(ValueError):
+                eligible_tracks(exclusion_snapshot={'version': 1, 'excluded': ['../bad']})
 
     def test_completed_immutable_replay_and_result_recovery_no_media_operations(self):
         with patch('candidate_pipeline.render') as render, patch('ai_provider.transcribe') as asr, \

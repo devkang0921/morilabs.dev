@@ -1,5 +1,8 @@
 """Automation adapter: unchanged queue validation, paid receipts and private uploader."""
 from contextlib import contextmanager
+from datetime import date
+import unicodedata
+import re
 import fcntl
 import hashlib
 import os
@@ -19,8 +22,48 @@ class PipelineFailure(ValueError):
     pass
 
 
-def identities(video_id):
+def automatic_title(record):
+    """Only a valid, separated 20YY calendar prefix is a sermon date."""
+    title = unicodedata.normalize('NFC', record['title']).strip()
+    match = re.fullmatch(r'([0-9]{2})([0-9]{2})([0-9]{2})\s+(.+)', title, re.S)
+    if match:
+        try:
+            published = date(2000 + int(match[1]), int(match[2]), int(match[3]))
+        except ValueError:
+            pass
+        else:
+            return match[4], published.isoformat()
+    return title, record.get('sourcePublishedDate', '')
+
+
+def automatic_design(record, result):
+    """Repage the validated AI bodies without rewriting any grounded claim."""
+    from ending_slide import DEFAULT_ENDING_SIZE, normalize_ending_parts
+    title, published = automatic_title(record)
+    settings = record['settings']
+    background = record['slideBackgroundId']
+    headings, texts = [], []
+    for heading, body in normalize_ending_parts(result):
+        # Grounded cards use blank lines, older receipts may have inline sentences.
+        sentences = re.findall(r'''[^.!?。！？]+[.!?。！？]+[”’"']?''', body)
+        if not sentences or ''.join(sentences) != body:
+            raise PipelineFailure('invalid_ending_sentences')
+        for index in range(0, len(sentences), 2):
+            headings.append(heading)
+            texts.append('\n\n'.join(line.strip() for line in sentences[index:index + 2]))
+    return {'title': title[:100], 'sourcePublishedDate': published,
+            'backgroundId': settings['backgroundId'], 'introEnabled': settings['introEnabled'],
+            'introBackgroundId': background, 'endingEnabled': settings['endingEnabled'],
+            'endingTitles': headings, 'endingTexts': texts,
+            'endingFontSizes': [DEFAULT_ENDING_SIZE] * len(texts),
+            'endingBackgroundIds': [background] * len(texts)}
+
+
+def identities(video_id, telegram=False):
     digest = hashlib.sha256(('sermon-automation-v1:' + video_id).encode()).hexdigest()
+    if telegram:
+        return {'projectId': digest[:32], 'sourceJobId': 'a070feed' + digest[:24],
+                'jobId': 'a070feed' + digest[24:48]}
     key = digest[:24]
     return {'projectId': digest[:32], 'sourceJobId': 'auto-' + key + '-source',
             'jobId': 'auto-' + key + '-analysis'}
@@ -123,15 +166,82 @@ class QueuePipeline:
 
         errors = process_queue(self.queue, self.jobs, self.render_uid, self.render_gid,
                                self.uid, self.gid, review_path=self.review,
-                               pipeline_runner=run)
+                               pipeline_runner=run, telegram_jobs=self.telegram_jobs, private_automation=True)
         if errors:
+            if self.telegram_jobs:
+                job = self.telegram_jobs[1]
+                try:
+                    receipt = self.read(job, 'selection.submission.json', private=True)
+                    if receipt == {'jobId': job, 'analysisBatch': 1}:
+                        try:
+                            self.read(job, 'chosen.json', private=True)
+                        except FileNotFoundError:
+                            try:
+                                failure = self.read(job, 'pipeline-state.json', private=True).get('errorCode')
+                            except FileNotFoundError:
+                                failure = None
+                            if failure in ('selection_invalid', 'selection_provider_failed', 'selection_storage_failed'):
+                                raise PipelineFailure(failure) from None
+                            raise PipelineFailure('selection_submission_uncertain') from None
+                except FileNotFoundError:
+                    pass
             raise PipelineFailure('pipeline_failed')  # Never forward arbitrary provider/file text.
+
+    def previous_backgrounds(self, record):
+        if record.get('slideBackgroundId'):
+            return {record['slideBackgroundId']}
+        # Before the ledger tracked the choice, the intro and endings could differ.
+        job = identities(record['sourceVideoId'], record.get('delivery') == 'telegram')['jobId']
+        for name, private in (('final-render-manifest.json', True), ('selection.snapshot.json', True),
+                              ('selection.json', False)):
+            try:
+                data = self.read(job, name, private=private)
+            except (OSError, ValueError):
+                continue
+            design = data.get('design', data)
+            return {design.get('introBackgroundId') or design.get('backgroundId'),
+                    *design.get('endingBackgroundIds', [])}
+        return {record.get('settings', {}).get('backgroundId')}
+
+    def prepare_background(self, record, records):
+        """Pin a per-source choice before the first queue action; never reroll on retry."""
+        if record.get('slideBackgroundId'):
+            return
+        from ending_slide import BACKGROUND_PATHS
+        previous = max((row for row in records.values() if row.get('status') == 'completed'
+                        and row['sourceVideoId'] != record['sourceVideoId']),
+                       key=lambda row: row.get('completedAt', ''), default=None)
+        exclude = self.previous_backgrounds(previous) if previous else set()
+        choices = sorted(key for key, path in BACKGROUND_PATHS.items()
+                         if key not in exclude and path.is_file())
+        if not choices:
+            raise PipelineFailure('background_unavailable')
+        digest = hashlib.sha256(('slides-v1:' + record['sourceVideoId']).encode()).digest()
+        record['slideBackgroundId'] = choices[int.from_bytes(digest, 'big') % len(choices)]
+
+    def compose(self, record):
+        from automation_music import compose_once
+        try:
+            return compose_once(self.root, self.manual_queue, record)
+        except BlockingIOError:
+            raise  # library in use, resume the same receipt on the next tick
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            raise PipelineFailure('composition_failed') from exc
 
     def step(self, record):
         """One bounded material action per tick. Durable queue artifacts are the truth."""
-        ids = identities(record['sourceVideoId'])
+        telegram = record.get('delivery') == 'telegram'
+        ids = identities(record['sourceVideoId'], telegram)
         source, job = ids['sourceJobId'], ids['jobId']
+        self.telegram_jobs = (source, job) if telegram else None
         settings = record['settings']
+        self.prepare_background(record, {})
+        if (record.get('freshMusic') and record.get('stage') == 'music_generation'
+                and not record.get('composedMusicId')):
+            if self.status(job).get('status') != 'awaiting_selection':
+                raise PipelineFailure('composition_failed')
+            record['composedMusicId'] = self.compose(record)
+            return {'stage': 'music_ready', 'analysisCompleted': True}
         with self.serial():
             base = {'phase': 'analyze', 'sourceType': 'youtube', 'owner': self.owner,
                     'projectId': ids['projectId'], 'title': record['title'],
@@ -164,6 +274,10 @@ class QueuePipeline:
                     for descriptor in (local, review_fd, jobs_fd):
                         if descriptor is not None:
                             os.close(descriptor)
+                if telegram:
+                    if status.get('youtubeUpload', {}).get('status') != 'disabled':
+                        raise PipelineFailure('unexpected_upload_state')
+                    return {'stage': 'completed', 'reviewOutputId': job, 'analysisCompleted': True}
                 upload = status.get('youtubeUpload', {})
                 if upload.get('status') == 'uploaded':
                     from automation_discovery import VIDEO
@@ -219,16 +333,23 @@ class QueuePipeline:
             result = design['result']
             selection = {key: value for key, value in settings.items()
                          if key not in ('introEnabled', 'endingEnabled')}
-            selection.update(candidateId=candidate['id'], autoUploadYoutube=True,
+            selection.update(candidateId=candidate['id'], autoUploadYoutube=not telegram,
                              captionsRevision=candidate.get('captionsRevision', 0),
-                             design={'title': record['title'][:100],
-                                     'backgroundId': settings['backgroundId'],
-                                     'introEnabled': settings['introEnabled'],
-                                     'endingEnabled': settings['endingEnabled'],
-                                     'endingTexts': result['endingTexts'],
-                                     'endingBackgroundIds': result['endingBackgroundIds']})
-            if 'endingTitles' in result:
-                selection['design']['endingTitles'] = result['endingTitles']
+                             design=automatic_design(record, result))
+            if record.get('freshMusic'):
+                if not record.get('composedMusicId'):
+                    from automation_music import arrangement_for
+                    record['musicArrangement'] = arrangement_for(selection['design'], candidate)
+                    return {'stage': 'music_generation', 'analysisCompleted': True}
+                selection.update(musicId=record['composedMusicId'], musicStartSeconds=0)
+            elif telegram and selection['musicId'] == 'none':
+                from music_catalog import eligible_tracks
+                tracks = eligible_tracks()
+                track = result.get('musicId')
+                if not tracks:
+                    raise PipelineFailure('music_unavailable')
+                selection.update(musicId=track if track in tracks else sorted(tracks)[0],
+                                 musicStartSeconds=result.get('musicStartSeconds', 0) if track in tracks else 0)
             if settings['removeSilence']:
                 preview_revision = hashlib.sha256((job + ':body-v1').encode()).hexdigest()[:32]
                 from body_preview import SETTING_KEYS, validate_preview_request

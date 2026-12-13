@@ -50,7 +50,7 @@ class Element {
         for (const child of this.children) {
             const dataSelector = selector.match(/^(button)?\[data-([a-z-]+)\]$/);
             const dataKey = dataSelector?.[2].replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-            if (child.tagName === selector || (selector === '[aria-pressed]' && 'aria-pressed' in child.attributes)
+            if ((selector.startsWith('.') && child.classList.contains(selector.slice(1))) || child.tagName === selector || (selector === '[aria-pressed]' && 'aria-pressed' in child.attributes)
                 || (dataSelector && (!dataSelector[1] || child.tagName === dataSelector[1]) && dataKey in child.dataset)) found.push(child);
             found.push(...child.querySelectorAll(selector));
         }
@@ -69,6 +69,12 @@ class Element {
     pause() { this.paused = true; }
     play() { this.paused = false; return Promise.resolve(); }
     load() { this.reloaded = true; }
+    scrollIntoView() { this.scrolled = true; }
+    querySelector(selector) {
+        const [head,...tail] = selector.split(' ');
+        const match = this.querySelectorAll(head)[0];
+        return tail.length ? match?.querySelector(tail.join(' ')) : match;
+    }
     showModal() { this.open = true; }
     close() { const wasOpen = this.open; this.open = false; if (wasOpen) this.fire('close'); }
 }
@@ -112,6 +118,7 @@ function app(initial = {}, storage = new Map()) {
         get(key) { return this.values[key] ?? null; }
     }
     let clock = Date.now();
+    let browser;
     vm.runInNewContext(code, {
         Date:class extends Date { static now() { return clock; } },
         document:{getElementById:get, createElement:tag => new Element(tag), fonts:{add() {}}},
@@ -120,7 +127,7 @@ function app(initial = {}, storage = new Map()) {
             async load() { loadedFonts.push({family:this.family, source:this.source}); return this; }
         },
         Image:class { constructor() { images.push(this); this.naturalWidth=1600; this.naturalHeight=900; } },
-        FormData:Data, URL, URLSearchParams, window:{AudioContext:initial.AudioContext,adminCsrf:'token',
+        FormData:Data, URL, URLSearchParams, window:browser={adminAutomation:initial.adminAutomation,AudioContext:initial.AudioContext,adminCsrf:'token',
             location:{search:initial.locationSearch || ''}, crypto:{getRandomValues:bytes=>bytes.fill(1)},
             confirm:() => initial.confirm !== false,addEventListener:(name,callback) => windowEvents.set(name,callback),
             localStorage:{getItem:key => storage.get(key),setItem:(key,value) => storage.set(key,value),removeItem:key => storage.delete(key)}},
@@ -157,11 +164,11 @@ function app(initial = {}, storage = new Map()) {
                 assert.equal(options.headers['X-CSRF-Token'],'token');
                 const body = options.body instanceof Data ? options.body.values : Object.fromEntries(options.body);
                 if (initial.postGate) await initial.postGate(body);
-                if (body.action === 'newProject' || body.action === 'reedit') {
+                if (body.action === 'newProject' || ['reedit','reeditAutomation'].includes(body.action)) {
                     state.draft = {projectId:String((state.nextProject || 0) + 1).padStart(32,'0'), projectRevision:1,
                         title:'',sourceType:'youtube',endingTexts:[],step:1,introEnabled:true,storyboardOrder:['intro','body']};
                     state.nextProject = (state.nextProject || 0) + 1; state.editorOpen = true;
-                    if (body.action === 'reedit') state.draft = {...state.draft,...clone(initial.reeditDraft || {}),autoUploadYoutube:false};
+                    if (['reedit','reeditAutomation'].includes(body.action)) state.draft = {...state.draft,...clone(initial.reeditDraft || {}),autoUploadYoutube:false};
                     state.projectDrafts[state.draft.projectId] = clone(state.draft);
                     state.projects.push({projectId:state.draft.projectId,title:'제목 없는 프로젝트',status:'draft',projectRevision:1});
                     result = {draft:clone(state.draft)};
@@ -259,6 +266,13 @@ function app(initial = {}, storage = new Map()) {
                     if (initial.historyResponse) return initial.historyResponse;
                     state.draft = {...state.draft, id:body.id};
                     result = {draft:clone(state.draft)};
+                } else if (body.action === 'rerenderCompleted') {
+                    if (initial.rerenderResponse) return initial.rerenderResponse;
+                    const id = 'f'.repeat(32);
+                    state.draft = {...state.draft,id,autoUploadYoutube:false,projectRevision:state.draft.projectRevision+1};
+                    state.projectDrafts[state.draft.projectId] = clone(state.draft);
+                    state.items.push({id,status:'queued',candidates:[]});
+                    result = {id,draft:clone(state.draft)};
                 } else if (['finalize','finalizeDirect'].includes(body.action)) result = {id:body.id};
                 else if (body.action === 'resetDraft') {
                     state.draft = {title:'',endingTexts:[],backgroundId:'sky',introEnabled:true,step:1,sourceUploaded:false}; result = {ok:true};
@@ -274,7 +288,7 @@ function app(initial = {}, storage = new Map()) {
             return {ok:true,status:200,json:async () => result};
         }
     });
-    return {advance:milliseconds => { clock += milliseconds; },get,images,requests,intervals,draws,fills,introTexts,footerRects,footerTexts,loadedFonts,windowEvents,state,form:get('shorts-create'),
+    return {browser,advance:milliseconds => { clock += milliseconds; },get,images,requests,intervals,draws,fills,introTexts,footerRects,footerTexts,loadedFonts,windowEvents,state,form:get('shorts-create'),
         posts:() => requests.filter(item => item.options.method === 'POST')};
 }
 module.exports = {app, settle, clone};
@@ -537,6 +551,26 @@ if (require.main === module) (async () => {
     assert.equal(automatic.form.elements.title.value, video.title);
     assert.equal(automatic.form.elements.youtubeUrl.value, video.youtubeUrl);
     assert.equal(automatic.form.elements.sourcePublishedDate.value, '2026-07-02', 'latest uses Seoul calendar day');
+    const sermon = {...video,title:'261213 기적을 체험하는 삶'};
+    const imported = app({draft:{},latest:response(sermon)}); await settle();
+    assert.equal(imported.form.elements.title.value,'기적을 체험하는 삶');
+    assert.equal(imported.form.elements.sourcePublishedDate.value,'2026-12-13');
+    for (const title of ['260229 말씀','261213','2612137 말씀','261213말씀','말씀 261213']) {
+        const invalid = app({draft:{},latest:response({...video,title})}); await settle();
+        assert.equal(invalid.form.elements.title.value,title);
+        assert.equal(invalid.form.elements.sourcePublishedDate.value,'2026-07-02');
+    }
+    const custom = app({draft:{title:'261213 내 제목',sourcePublishedDate:'2026-01-01'},latest:response(sermon)}); await settle();
+    assert.equal(custom.form.elements.title.value,'261213 내 제목');
+    assert.equal(custom.form.elements.sourcePublishedDate.value,'2026-01-01');
+    await custom.get('shorts-load-latest').click();
+    assert.equal(custom.state.draft.title,'기적을 체험하는 삶');
+    assert.equal(custom.state.draft.sourcePublishedDate,'2026-12-13');
+    const leap = app({videos:[{...sermon,title:'240229 ' + '가'.repeat(101)}]}); await settle();
+    await leap.get('shorts-video-list').click();
+    await leap.get('shorts-video-items').children[0].click();
+    assert.equal(leap.state.draft.title,'가'.repeat(100));
+    assert.equal(leap.state.draft.sourcePublishedDate,'2024-02-29');
     for (const publishedAt of [undefined, '', 'invalid']) {
         const missingDate = app({draft:{},latest:response({...video,publishedAt})}); await settle();
         assert.equal(missingDate.form.elements.sourcePublishedDate.value, '');
@@ -777,25 +811,25 @@ if (require.main === module) (async () => {
     assert.match(first.footerTexts.at(-1).font, /^16px /);
     first.form.elements.sourcePublishedDate.value = '2024-02-29';
     await first.form.elements.sourcePublishedDate.fire('input');
-    assert.equal(first.footerTexts.at(-1).text, '2024-02-29');
+    assert.equal(first.footerTexts.at(-1).text, '2024.02.29');
     assert.equal(first.footerTexts.at(-1).x, 328);
     assert.equal(first.footerTexts.at(-1).align, 'right');
     const modalText = [];
     first.get('shorts-card-preview').context = {clearRect() { modalText.length = 0; }, drawImage() {}, fillRect() {},
         fillText(text,x,y) { modalText.push({text,x,y}); }, measureText(text) { return {width:text.length*10}; }};
     await first.get('shorts-edit-intro').click();
-    assert.deepEqual(modalText.slice(-2), [{text:'라이트하우스 순천 더교회',x:32,y:170*(1/3)},{text:'2024-02-29',x:328,y:170*(1/3)}]);
+    assert.deepEqual(modalText.slice(-2), [{text:'라이트하우스 순천 더교회',x:32,y:170*(1/3)},{text:'2024.02.29',x:328,y:170*(1/3)}]);
     first.get('shorts-card-church').value = '검수 교회';
     first.get('shorts-card-date').value = '2026-12-01';
     await first.get('shorts-card-church').fire('input');
     assert.equal(first.footerTexts.at(-2).text, '검수 교회');
-    assert.equal(first.footerTexts.at(-1).text, '2026-12-01');
+    assert.equal(first.footerTexts.at(-1).text, '2026.12.01');
     await first.get('shorts-card-cancel').click();
     assert.equal(first.footerTexts.at(-2).text, '라이트하우스 순천 더교회');
     assert.equal(first.form.elements.sourcePublishedDate.value, '2024-02-29');
     first.form.elements.title.value = '';
     await first.form.elements.title.fire('input');
-    assert.deepEqual(first.introTexts, ['라이트하우스 순천 더교회','2024-02-29'], 'blank title still has footer');
+    assert.deepEqual(first.introTexts, ['라이트하우스 순천 더교회','2024.02.29'], 'blank title still has footer');
     first.form.elements.sourcePublishedDate.value = '';
     await first.form.elements.sourcePublishedDate.fire('input');
 
@@ -865,7 +899,7 @@ if (require.main === module) (async () => {
     assert.equal(first.state.draft.introFontSize,200);
     assert.equal(first.state.draft.introFontId,'nanum-myeongjo');
     assert.deepEqual(first.state.draft.endingFontIds,[null,'nanum-square-round']);
-    assert.deepEqual(first.state.draft.endingFontSizes,[65,72]);
+    assert.deepEqual(first.state.draft.endingFontSizes,[76,72]);
     assert.equal(first.posts()[0].options.body.values.source,undefined,'saved source reused without fake file');
     assert.equal(first.get('shorts-step-3').hidden,false);
     assert.equal(first.get('shorts-candidates').children.length,0,'no fabricated previews');
@@ -1171,10 +1205,21 @@ if (require.main === module) (async () => {
     observedState.draft.storyboardOrder = ['body']; observedState.draft.introEnabled = false; observedState.draft.endingEnabled = false;
     observedState.draft.title = explicitBodyTitle.replace('\n','\r\n').normalize('NFD');
     Object.assign(observedState.items[0].candidates[1],clone(observedCandidate));
+    observedState.draft.sourcePublishedDate = '2026-12-13';
+    observedState.draft.introChurchName = '사용자 교회';
     const observedApp = app(observedState); await settle();
     const observedCard = observedApp.get('shorts-candidates').children[1];
     const observedVideo = observedCard.children[0].children[0], observedTitle = observedCard.children[0].children[1];
     const observedDisplay = observedCard.children[0].children[2];
+    const observedDate = observedCard.children[0].children[3];
+    assert.equal(observedDate.textContent,'2026.12.13');
+    assert.equal(observedDate.hidden,false);
+    const dateInput = observedApp.form.elements.sourcePublishedDate;
+    dateInput.value = ''; await dateInput.fire('input');
+    assert.equal(observedDate.hidden,true);
+    assert.equal(observedCard.children[0].children[4].textContent,'사용자 교회','STEP02 church remains without date');
+    dateInput.value = '2026-12-20'; await dateInput.fire('input');
+    assert.equal(observedDate.textContent,'2026.12.20');
     assert.equal(observedTitle.textContent,explicitBodyTitle,'STEP02 preserves exact two title lines');
     for (const [time,text] of [[0,''],[0.5,'첫 말씀'],[2,''],[119.5,'다음 말씀'],[120,'']]) {
         observedVideo.currentTime=time; await observedVideo.fire('timeupdate');
@@ -1186,6 +1231,10 @@ if (require.main === module) (async () => {
     assert.equal(observedTitle.textContent,explicitBodyTitle,'modal retains explicit title lines');
     await observedCard.querySelectorAll('button').find(button=>button.textContent==='취소').click();
     await observedApp.get('shorts-next-final').click();
+    assert.equal(observedApp.get('shorts-sequence-date').textContent,'2026.12.20');
+    assert.equal(observedApp.get('shorts-sequence-date').hidden,false);
+    assert.equal(observedApp.get('shorts-sequence-church').textContent,'사용자 교회');
+    assert.equal(observedApp.get('shorts-sequence-church').hidden,false);
     const observedSequence = observedApp.get('shorts-sequence-video');
     for (const [time,text] of [[0.5,'첫 말씀'],[2,''],[119.5,'다음 말씀'],[120,'']]) {
         observedSequence.currentTime=time; await observedSequence.fire('timeupdate');
@@ -1274,6 +1323,7 @@ if (require.main === module) (async () => {
     canonical.form.elements.title.value = '낮은 곳으로';
     canonical.get('shorts-sequence-slide').clientWidth = 360;
     await canonical.get('shorts-next-final').click();
+    assert.equal(canonical.get('shorts-sequence-church').textContent,'라이트하우스 순천 더교회');
     const canonicalVideo = canonical.get('shorts-sequence-video');
     canonicalVideo.currentTime = 10; await canonicalVideo.fire('timeupdate');
     const canonicalText = canonical.get('shorts-sequence-captions').textContent;
@@ -1694,6 +1744,27 @@ if (require.main === module) (async () => {
     await cancelDelete.get('shorts-project-list').querySelectorAll('button').find(button=>button.textContent==='삭제').click();
     assert.equal(cancelDelete.posts().filter(item=>item.options.body.get?.('action')==='deleteProject').length,0,'delete requires confirmation');
     assert.equal(projects.posts().filter(item=>['analyze','finalize'].includes(item.options.body.get?.('action'))).length,0,'new/open/save/list/delete never automatically analyze or render');
+    const automated = app({adminAutomation:true,draft:{},editorOpen:false,
+        reeditDraft:{id:'a'.repeat(32),cloneFromAutomation:true,title:'자동 말씀',step:3,
+            selection:{candidateIds:['2'],speed:1.4,backgroundId:'sky',musicId:'none'}},
+        items:[{id:'a'.repeat(32),status:'awaiting_selection',candidates:clone(candidates)}]});
+    await settle();
+    const autoId = 'a070feed'+'1'.repeat(24);
+    await automated.browser.openShortsAutomationEdit(autoId); await settle();
+    assert.equal(automated.posts()[0].options.body.get('sourceId'),autoId);
+    assert.equal(automated.posts()[0].options.body.get('action'),'reeditAutomation');
+    assert.match(automated.get('shorts-edit-state').textContent,/장면 2 선택/);
+    assert.equal(automated.get('shorts-edit-buttons').children.length,5);
+    assert.equal(automated.get('shorts-edit-buttons').children[0].disabled,false);
+    assert.equal(automated.get('shorts-auto-upload').checked,false);
+    const shortcuts = automated.get('shorts-edit-buttons').children;
+    await shortcuts[0].click(); assert.equal(automated.get('shorts-candidates').scrolled,true);
+    await shortcuts[2].click(); assert.equal(automated.get('shorts-step-2').hidden,false);
+    await shortcuts[4].click(); assert.equal(automated.get('shorts-step-4').hidden,false);
+    await shortcuts[3].click(); assert.equal(automated.get('shorts-music-dialog').open,true);
+    automated.get('shorts-music-dialog').close();
+    await shortcuts[1].click();
+    assert.equal(automated.get('shorts-candidates').children[1].querySelector('.shorts-caption-dialog').open,true);
     const cloneUI = app({draft:{},editorOpen:false,projects:[],reviewItems:[{id:'completed-one',title:'원본 완성본',completedAt:'2025-01-01T00:00:00Z'}],reeditDraft:{title:'복사된 디자인',endingTexts:['이전 엔딩'],step:3,selection:{candidateIds:['2'],speed:1.4}}}); await settle();
     await cloneUI.get('shorts-list').querySelectorAll('button').find(button=>button.textContent==='수정 후 다시 제작').click();
     assert.equal(cloneUI.form.elements.title.value,'복사된 디자인');

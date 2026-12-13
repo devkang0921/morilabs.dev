@@ -1,7 +1,7 @@
 <?php
 const SHORTS_ROOT = '/home/xn--9d0b27ilqohhkr7l/shorts-review';
 function shorts_is_automation_output($id): bool {
-    return is_string($id) && preg_match('/\Aauto-[a-f0-9]{24}-(?:source|analysis)\z/D', $id) === 1;
+    return is_string($id) && preg_match('/\A(?:auto-[a-f0-9]{24}-(?:source|analysis)|a070feed[a-f0-9]{24})\z/D', $id) === 1;
 }
 function shorts_id($id): bool {
     return is_string($id) && preg_match('/\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z/D', $id) === 1;

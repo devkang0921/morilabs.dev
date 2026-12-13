@@ -51,7 +51,7 @@ def read_asset(directory, name, maximum):
         return stream.read(maximum + 1)
 
 
-def catalogs():
+def catalogs(*, exclusion_snapshot=None):
     """Use existing licensed assets and descriptive metadata, never inspect pixels/audio.
 
     Background IDs come from the renderer allowlist and hashes bind local metadata
@@ -94,7 +94,7 @@ def catalogs():
         finally:
             os.close(root)
         music = [{'id': 'none', 'label': '음악 없음', 'durationSeconds': None}]
-        for identity, row in eligible_tracks().items():
+        for identity, row in eligible_tracks(exclusion_snapshot=exclusion_snapshot).items():
             item = {'id': identity, 'label': identity, 'license': row['license'],
                     'durationSeconds': row.get('durationSeconds')}
             for key in ('label', 'category', 'description', 'curation', 'genre', 'mood'):

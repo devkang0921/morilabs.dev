@@ -31,6 +31,9 @@ function render(title, body, size = 54, width = 1080) {
     drawEndingText(title, body, {width}, ctx, 'Test Font', size);
     return lines;
 }
+const current = render('Heading', 'Body', 76);
+assert.match(current[0].font, /^bold 95px/);
+assert.match(current[1].font, /^76px/);
 const paired = render('Heading', 'Body');
 assert.match(paired[0].font, /^bold 68px/);
 assert.match(paired[1].font, /^54px/);

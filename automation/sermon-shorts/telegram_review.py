@@ -424,10 +424,56 @@ class Controller:
         except BlockingIOError:
             return 'busy'
 
+    def request_weekday(self, callback, token):
+        from queue_worker import atomic_json
+        invalid = '유효하지 않은 제작 요청입니다.'
+        message, sender = callback.get('message'), callback.get('from')
+        if not isinstance(message, dict) or not isinstance(sender, dict):
+            return invalid
+        chat, author = message.get('chat'), message.get('from')
+        if not isinstance(chat, dict) or not isinstance(author, dict):
+            return invalid
+        chat_id = int(self.bot.chat)
+        if (chat.get('id') != chat_id or sender.get('is_bot') is not False or
+                type(sender.get('id')) is not int or author.get('is_bot') is not True or
+                str(author.get('id')) != self.bot.token.partition(':')[0] or
+                type(message.get('message_id')) is not int or message.get('edit_date')):
+            return invalid
+        if chat_id > 0:
+            if chat.get('type') != 'private' or sender['id'] != chat_id:
+                return invalid
+        elif chat.get('type') not in {'group', 'supergroup'} or sender['id'] not in self.bot.approvers:
+            return invalid
+        records = self.store.load('ledger.json', {}).get('records', {})
+        record = next((r for r in records.values() if r.get('offerToken') == token), None)
+        if not record or record.get('delivery') != 'telegram':
+            return invalid
+        receipt = record.get('notifications', {}).get('offer', {})
+        if receipt.get('status') != 'sent' or receipt.get('messageId') != message['message_id']:
+            return invalid
+        duplicate = '이미 접수한 영상입니다. 중복 제작하지 않습니다.'
+        if record['status'] != 'offered':
+            return duplicate
+        if not self.store.config()['enabled']:
+            return '자동화가 꺼져 있어 제작을 시작할 수 없습니다.'
+        intent = {'token': token, 'id': record['id'], 'messageId': receipt['messageId']}
+        try:
+            atomic_json(self.store.fd, 'weekday-' + token + '.json', intent,
+                        os.getuid(), os.getgid(), replace=False)
+        except FileExistsError:
+            return duplicate
+        return '쇼츠 제작 요청을 접수했습니다. 진행 상황을 알려드릴게요.'
+
     def callback(self, callback):
         answer = '유효하지 않거나 만료된 검토 요청입니다.'
         data = callback.get('data')
         match = re.fullmatch(r'rv:([armxs]):([A-Za-z0-9_-]{32})', data) if isinstance(data, str) else None
+        weekday = re.fullmatch(r'make:([0-9a-f]{32})', data) if isinstance(data, str) else None
+        if weekday:
+            try:
+                answer = self.request_weekday(callback, weekday[1])
+            except (OSError, ValueError, KeyError, TypeError):
+                answer = '접수 상태를 확인할 수 없습니다. 잠시 후 다시 눌러주세요.'
         row, choice = None, None
         if match:
             if match[1] == 's':

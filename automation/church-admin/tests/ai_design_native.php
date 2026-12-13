@@ -78,7 +78,7 @@ check($designed['endingTexts'] === $result['endingTexts'] && $designed['endingEn
 check($designed['title'] === $aiDraft['title'] && !$designed['introEnabled']
     && $designed['introFontId'] === 'nanum-myeongjo' && $designed['introDurationSeconds'] === 7
     && $designed['selection']['speed'] === $aiDraft['selection']['speed'], 'AI preserves title, speed, intro toggle/font/time');
-check($designed['endingFontSizes'] === [72,65] && $designed['endingDurations'] === [6,null]
+check($designed['endingFontSizes'] === [72,76] && $designed['endingDurations'] === [6,null]
     && $designed['storyboardOrder'] === ['body','ending-0','ending-1'], 'AI retains styles and existing relative order');
 check(!isset($designed['selection']['bodyPreviewRevision']) && $designed['aiDesign']['status'] === 'applied', 'AI invalidates affected body preview and stores applied marker');
 [$out,$unchanged] = $runLifecycle($applied,$apply,true,'full',$aiSession);

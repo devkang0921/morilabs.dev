@@ -4,13 +4,18 @@ if (session_status() !== PHP_SESSION_ACTIVE) admin_start();
 admin_require_automation();
 ?>
 <section id="shorts-automation-panel" role="tabpanel" aria-labelledby="shorts-automation-tab" hidden>
-    <div class="shorts-shell">
-        <p class="shorts-eyebrow">AUTOMATION · PRIVATE UPLOAD</p>
-        <h4>새 설교를 자동으로 쇼츠까지</h4>
-        <p class="shorts-muted">고정된 교회 채널의 새 업로드 감지 → 다운로드 → 자막 교정 → 후보 3개 중 최적 1개 선택 → AI 디자인 → 영상 제작 → YouTube 비공개 업로드</p>
-        <p class="shorts-muted">처음 켤 때 기존 영상은 처리하지 않습니다. 시작·완료·실패 알림은 Telegram으로 전송됩니다. 공개 전환은 YouTube Studio에서 직접 검토 후 진행하세요.</p>
-        <div id="shorts-automation-readiness" role="status" class="shorts-automation-readiness"></div>
+    <div class="shorts-project-heading">
+        <div><h4>최근 자동 제작 영상</h4>
+            <p class="shorts-muted">최근 50건 · 원본은 그대로 두고 새 프로젝트에서 수정합니다. 자동 업로드하지 않습니다.</p>
+        </div>
+        <button id="shorts-automation-refresh" type="button" class="shorts-button">상태 새로고침</button>
+    </div>
+    <details class="shorts-shell">
+        <summary>자동화 설정 및 연결 상태</summary>
         <p id="shorts-automation-worker" class="shorts-muted"></p>
+        <div id="shorts-automation-readiness" role="status" class="shorts-automation-readiness"></div>
+        <p id="shorts-automation-delivery" class="shorts-muted"></p>
+        <p class="shorts-muted">처음 켜면 이후의 새 설교부터 자막을 교정하고 후보 3개 중 한 장면을 골라 제작합니다.</p>
         <form id="shorts-automation-form">
             <fieldset id="shorts-automation-fields" disabled>
                 <label class="shorts-automation-toggle"><input type="checkbox" name="enabled"> 자동화 켜기</label>
@@ -33,15 +38,15 @@ admin_require_automation();
                 <button type="submit" class="shorts-button primary">설정 저장</button>
             </fieldset>
         </form>
-        <p id="shorts-automation-message" role="status" aria-live="polite">자동화 상태를 불러오는 중입니다.</p>
-        <button id="shorts-automation-refresh" type="button" class="shorts-button">상태 새로고침</button>
-    </div>
-    <div class="shorts-project-heading"><div><h4>자동화 완료 이력</h4>
-        <p class="shorts-muted">최근 완료 50건만 표시합니다. 초과 시 오래된 목록 기록만 정리하며 YouTube 영상·원본·미디어는 삭제하지 않습니다. 중복 처리 방지 기록은 계속 보관합니다. 수동 제작 이력과는 별개입니다.</p>
-    </div></div>
+    </details>
+    <p id="shorts-automation-message" class="shorts-muted" role="status">자동화 상태를 불러오는 중입니다.</p>
     <div id="shorts-automation-history" class="shorts-automation-history"></div>
 </section>
 <style>
+#shorts-automation-panel details.shorts-shell { padding:16px 20px; margin:12px 0; }
+#shorts-automation-panel summary { cursor:pointer; font-weight:700; }
+#shorts-automation-panel .shorts-edit-result { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:14px; }
+#shorts-automation-panel .shorts-edit-result span { color:#994014; font-size:14px; }
 #shorts-automation-panel fieldset { border:0; padding:0; margin:20px 0 0; }
 #shorts-automation-panel .shorts-automation-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:18px; margin:20px 0; }
 #shorts-automation-panel .shorts-automation-grid label { display:grid; gap:8px; font-weight:600; font-size:14px; }

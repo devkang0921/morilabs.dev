@@ -396,6 +396,7 @@ def escape_ass(text):
 
 
 DEFAULT_CHURCH_NAME = '라이트하우스 순천 더교회'
+DEFAULT_ENDING_SIZE = 76
 
 
 def normalize_intro_church(job):
@@ -405,20 +406,36 @@ def normalize_intro_church(job):
     return value.strip()
 
 
-def intro_footer_events(source_published_date, church_name=DEFAULT_CHURCH_NAME):
+def date_event(source_published_date):
     value = normalize_source_published_date({'sourcePublishedDate': source_published_date})
+    if not value:
+        return ''
+    return ('Dialogue: 1,0:00:00.00,0:10:00.00,Default,,0,0,0,,'
+            + r'{\an3\pos(984,170)\fs48\bord0\shad0}' + escape_ass(value.replace("-", ".")) + '\n')
+
+
+def intro_footer_events(source_published_date, church_name=DEFAULT_CHURCH_NAME):
     event = 'Dialogue: 1,0:00:00.00,0:10:00.00,Default,,0,0,0,,'
     # Fixed 1080x1920 geometry, independent of the configurable title size.
     events = []
     for y in (70, 220):
         events.append(event + rf'{{\an7\pos(80,{y})\bord0\shad0\p1}}'
                       'm 0 0 l 920 0 920 1 0 1{\\p0}\n')
-    events.append(event + r'{\an1\pos(96,170)\fs48\bord0\shad0}'
-                  + escape_ass(normalize_intro_church({'introChurchName': church_name})) + '\n')
-    if value:
-        events.append(event + r'{\an3\pos(984,170)\fs48\bord0\shad0}'
-                      + escape_ass(value) + '\n')
-    return ''.join(events)
+    return ''.join(events) + header_events(source_published_date, church_name)
+
+
+def header_events(source_published_date, church_name):
+    date = date_event(source_published_date)
+    name = normalize_intro_church({'introChurchName': church_name})
+    if not name:
+        return date
+    # Keep the 48px baseline shared with the date. Reserve 320px for the
+    # date and gutter; compress only overlong names, never wrap into the title.
+    width = sum(16 if c.isspace() else 48 for c in name)
+    available = 568 if date else 888
+    scale = rf'\fscx{100 * available // width}' if width > available else ''
+    return ('Dialogue: 1,0:00:00.00,0:10:00.00,Default,,0,0,0,,'
+            + rf'{{\an1\pos(96,170)\fs48\bord0\shad0{scale}}}' + escape_ass(name) + '\n' + date)
 
 
 def write_ass(path, text, *, title=False, intro=False, font_id='nanum-gothic',
@@ -437,6 +454,9 @@ def write_ass(path, text, *, title=False, intro=False, font_id='nanum-gothic',
     # Conservative em widths leave room for all provisioned Korean fonts.
     available_height = 480 if title else 1300
     if title:
+        footer = header_events(source_published_date, intro_church_name)
+        if footer:
+            available_height = 356
         # User-entered hard breaks are deliberate; only unbroken headings prefer
         # one line. Fit the longest explicit line, never collapse it into a space.
         text = unicodedata.normalize('NFC', text).replace('\r\n', '\n').replace('\r', '\n')
@@ -459,7 +479,8 @@ def write_ass(path, text, *, title=False, intro=False, font_id='nanum-gothic',
         size -= 2
     safe = escape_ass(fitted)
     if title:
-        safe = r'{\an5\pos(540,326)}' + safe
+        center = 388 if footer else 326
+        safe = rf'{{\an5\pos(540,{center})}}' + safe
     family = FONT_OPTIONS[normalize_font({'fontId': font_id})][1]
     path.write_text(
         '[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n'
@@ -475,7 +496,7 @@ def write_ass(path, text, *, title=False, intro=False, font_id='nanum-gothic',
     )
 
 
-def ending_layout(heading, body, font_size=54):
+def ending_layout(heading, body, font_size=DEFAULT_ENDING_SIZE):
     """1080x1920 geometry shared with the editor; sizes are in native pixels."""
     size = normalize_font_size(font_size)
     # Canonical editor contract: 980px content width, 50px side margins.
@@ -508,7 +529,7 @@ def ending_layout(heading, body, font_size=54):
     return lines
 
 
-def write_ending_ass(path, heading, body, *, font_id='nanum-gothic', font_size=54,
+def write_ending_ass(path, heading, body, *, font_id='nanum-gothic', font_size=DEFAULT_ENDING_SIZE,
                      explicit=False, text_align='center'):
     # Preserve only missing-field body-only legacy output. All explicit pairs
     # use editor-matched line geometry, even with an intentionally empty title.

@@ -30,8 +30,8 @@ const calls = [];
 const fixture = [{start:0,end:4,text:'원본 자막 타이밍 유지'}];
 const context = {
     node, document:{createElement:()=>({getContext:()=>canvasContext})}, window:{getComputedStyle:()=>({font:'78px test',fontSize:'78',paddingLeft:'0',paddingRight:'0'})},
-    bodyTitleFontSize:null, bodyCaptionFontSize:78, fontSelect:{value:'test'}, fontFamilies:{test:'test'},
-    form:{elements:{title:{value:'제목 자동 맞춤'}}}, draft:{id:'job'}, selected:{candidateIds:[]},
+    introChurchName:'라이트하우스 순천 더교회', bodyTitleFontSize:null, bodyCaptionFontSize:78, fontSelect:{value:'test'}, fontFamilies:{test:'test'},
+    form:{elements:{sourcePublishedDate:{value:''},title:{value:'제목 자동 맞춤'}}}, draft:{id:'job'}, selected:{candidateIds:[]},
     observedCaptionPages:()=>null, candidateCues:c=>c.captions, captionLineBreak:(text)=>text, finite:(value,fallback=0)=>Number.isFinite(Number(value))?Number(value):fallback,
     unsavedCaptions:new Set(), captionDisplays:new Map(), captionSavers:new Map(), activeCaptionEditor:null, requestAnimationFrame:fn=>fn(),
     previewTimeline:null, sequenceSegment:'', sequencePlaying:false, isBody:()=>false,
@@ -57,6 +57,8 @@ for (const size of [null,24,80,180]) {
     const wrapped = context.bodyTitleLayout('자동으로 긴 제목을 화면 안에 맞춥니다 '.repeat(3),null,size);
     assert.ok(wrapped.text.split('\n').length<=3);
 }
+const dated = context.bodyTitleLayout('말씀\n기도',null,180,356);
+assert.ok(dated.size * 2 * 1.3 <= 356,'dated title stays below the reserved header');
 assert.equal(context.bodyTitleLayout('짧은 제목',null,80).size,80,'manual size remains unchanged when it fits');
 assert.equal(context.bodyTitleLayout(explicitTitle,null,80).size,80,'manual size also fits deliberate two-line titles');
 assert.equal(context.bodyTitleLayout('한 줄 제목').text,'한 줄 제목','no hard break still prefers one line');

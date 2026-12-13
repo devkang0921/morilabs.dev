@@ -49,7 +49,7 @@ class EndingTests(unittest.TestCase):
         network.assert_called_once()
         self.assertEqual(network.call_args.kwargs, {'attempts': 1})
         payload = json.loads(network.call_args.args[1])
-        self.assertEqual(payload['model'], 'openai/gpt-4.1-mini')
+        self.assertEqual(payload['model'], 'openai/gpt-4.1')
         self.assertTrue(payload['provider']['require_parameters'])
         self.assertEqual(payload['max_output_tokens'], 3500)
         self.assertFalse(payload['store'])
@@ -313,6 +313,7 @@ class FinalSpeedTests(unittest.TestCase):
                         output_info['format']['duration'] = str(expected)
                         with patch('render.probe', side_effect=lambda path: harness.info
                                    if Path(path) == harness.source else output_info), \
+                                patch('render.korean_font', return_value=harness.source), \
                                 patch('render.subprocess.run', side_effect=harness.encoder), \
                                 patch('render.Path.home', return_value=harness.root):
                             result = render(harness.job, harness.output)

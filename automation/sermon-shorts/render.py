@@ -21,7 +21,7 @@ from music_catalog import (attribution, music_path, normalize_music, normalize_s
                            normalize_music_start, normalize_music_volume)
 from music_envelope import envelope, volume_filter, append_music_input
 from audio_loudness import measure_loudness, measured_music, normalization, speech_filter
-from ending_slide import (BACKGROUND_PATHS, FONT_OPTIONS, korean_font, normalize_background,
+from ending_slide import (BACKGROUND_PATHS, DEFAULT_ENDING_SIZE, FONT_OPTIONS, korean_font, normalize_background,
                           normalize_endings, normalize_intro, normalize_font, normalize_ending_enabled,
                           normalize_source_published_date, normalize_intro_church,
                           normalize_slide_options, normalize_raw_endings, normalize_storyboard,
@@ -156,7 +156,7 @@ def render(job, output, settings_wait=0, progress=None, *, review=False):
     ending_fonts = [value or font_id for value in
                     slide_options.get('endingFontIds', [None] * len(ending_texts))]
     # New snapshots carry explicit alignment; absent legacy styles retain 54/center.
-    default_ending_size = 65 if 'endingTextAlign' in job else 54
+    default_ending_size = DEFAULT_ENDING_SIZE if 'endingTextAlign' in job else 54
     ending_sizes = [value if value is not None else default_ending_size for value in
                     slide_options.get('endingFontSizes', [None] * len(ending_texts))]
     resolved_backgrounds = ([value or background_id for value in ending_backgrounds]
@@ -198,6 +198,11 @@ def render(job, output, settings_wait=0, progress=None, *, review=False):
     body_duration = sum(end - begin for begin, end in ranges) / speed
     items, starts, total = timeline(active_order, ending_presence, timing,
                                     body_duration + sum(c['durationSeconds'] for c in cards))
+    from review_handoff import AUTOMATION_ID
+    automatic_final = (not review and output.name == 'preview.mp4'
+                       and AUTOMATION_ID.fullmatch(output.parent.name) is not None)
+    if automatic_final and not 60 <= total <= 120:
+        raise ValueError('자동 쇼츠의 편집 후 길이가 60~120초 범위를 벗어났습니다.')
     body_start = starts['body']
     music_envelope = None
     music_normalization = None
@@ -260,7 +265,10 @@ def render(job, output, settings_wait=0, progress=None, *, review=False):
                                'drawbox=x=0:y=1268:w=iw:h=652:color=black:t=fill[opened]')
             # Copy the discovered font to a fixed filter-safe filename. All text
             # comes from UTF-8 files, with FFmpeg expansions disabled.
-            if intro_enabled or job.get('title') or ending_texts or job['clip'].get('subtitles'):
+            church = normalize_intro_church(job)
+            published = normalize_source_published_date(job)
+            body_header = job.get('title') or church or published
+            if intro_enabled or body_header or ending_texts or job['clip'].get('subtitles'):
                 (work / 'fonts').mkdir()
                 required_fonts = {font_id, *ending_fonts}
                 if intro_enabled:
@@ -270,9 +278,10 @@ def render(job, output, settings_wait=0, progress=None, *, review=False):
                     shutil.copyfile(korean_font(selected_font), work / 'fonts' / filename)
             from body_fonts import normalize_body_fonts
             body_fonts = normalize_body_fonts(job)
-            if job.get('title'):
-                write_ass(work / 'title.ass', job['title'], title=True, font_id=font_id,
-                          font_size=body_fonts['bodyTitleFontSize'])
+            if body_header:
+                write_ass(work / 'title.ass', job.get('title') or '', title=True, font_id=font_id,
+                          font_size=body_fonts['bodyTitleFontSize'],
+                          source_published_date=published, intro_church_name=church)
                 filters.append('[opened]ass=title.ass:fontsdir=fonts[text]')
             else:
                 filters.append('[opened]null[text]')
@@ -382,7 +391,8 @@ def render(job, output, settings_wait=0, progress=None, *, review=False):
             # clock gap can otherwise play differently across browser decoders.
             filters.append('[a]aresample=async=1:first_pts=0[continuousa]')
             video_map = '[v]'
-            if review:
+            from review_handoff import TELEGRAM_JOB
+            if review or TELEGRAM_JOB.fullmatch(output.parent.name):
                 # Preserve native 1080p; bound bitrate below Bot API's 50 MB limit.
                 bitrate = max(250, min(6000, int(46_000_000 * 8 / total / 1000) - 160))
                 cmd += ['-maxrate', f'{bitrate}k', '-bufsize', f'{bitrate * 2}k']
@@ -429,6 +439,8 @@ def render(job, output, settings_wait=0, progress=None, *, review=False):
                 raise RuntimeError('Output audio stream missing')
             video = next(s for s in result["streams"] if s["codec_type"] == "video")
             actual = float(result["format"]["duration"])
+            if automatic_final and not 60 <= actual <= 120:
+                raise RuntimeError('자동 쇼츠의 실제 파일 길이가 60~120초 범위를 벗어났습니다.')
             dimensions = (1080, 1920)
             if (video["width"], video["height"]) != dimensions or abs(actual-total) > 0.15:
                 raise RuntimeError("Output dimensions/duration failed verification")

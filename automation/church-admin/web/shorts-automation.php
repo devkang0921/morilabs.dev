@@ -40,7 +40,7 @@ if ($method === 'POST') {
         if ($config === null) admin_fail(422, '음악 목록이 변경되었습니다. 다시 선택해 주세요.');
         $state = shorts_automation_state(shorts_automation_read($root . '/state.json', 32768));
         if ($config['enabled'] && !$state['readiness']['ready']) {
-            admin_fail(409, 'OAuth·Telegram·제작 엔진과 최근 워커 상태가 모두 준비되어야 켤 수 있습니다.');
+            admin_fail(409, '필수 항목이 모두 준비되고 워커 상태가 최근 15분 이내에 갱신되어야 켤 수 있습니다.');
         }
         shorts_automation_save($root, $config);
     } catch (Throwable $error) {

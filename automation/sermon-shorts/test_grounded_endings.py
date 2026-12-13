@@ -146,6 +146,9 @@ class GroundedEndingTests(unittest.TestCase):
         body, _ = ai_design.prepare(source, CANDIDATE, [], CATALOG)
         sent = json.loads(body)
         self.assertNotIn('attacker.invalid', sent['instructions'])
+        self.assertIn('Prefer two concise, complete', sent['instructions'])
+        self.assertIn('Use one complete sentence if necessary', sent['instructions'])
+        self.assertIn('Never invent content', sent['instructions'])
         self.assertIn('attacker.invalid', sent['input'][0]['content'])
         source[0]['text'] = '말씀' * 100000
         with self.assertRaises(ValueError):

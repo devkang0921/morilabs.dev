@@ -133,6 +133,9 @@ def build(admin_path, ajax_path, output, background_dir=BACKGROUND_DIR):
         if asset.is_symlink() or not asset.is_file() or asset.stat().st_size == 0:
             raise ValueError(f'Required trusted background photo unavailable: {asset}')
     admin = sources['admin']
+    # Aspect ratios are informational, not upload warnings.
+    ratio_warning = "${!isRecommended ? `<div class=\"ratio-warning small text-center\">⚠️ 4:5 비율이 아닙니다. 이미지가 작게 표시될 수 있습니다.</div>` : ''}"
+    admin = admin.replace(ratio_warning, '')
     admin = replace_once(admin, "<?php $pw_data = json_encode($db->select(\"SELECT `sub_title` FROM `data`\"));?>",
         "<?php require __DIR__ . '/DKEngine/admin-auth.php'; admin_page_gate($db); ?>")
     start = admin.index('\t\t<script>')
@@ -222,12 +225,18 @@ include __DIR__ . '/DK.php';""")
     old = "pathinfo($file['name'], PATHINFO_EXTENSION)"
     assert ajax.count(old) == 2
     ajax = ajax.replace(old, 'admin_upload_extension($file)')
+    import importlib.util
+    patch_spec = importlib.util.spec_from_file_location('page_images_patch', BASE / 'page_images_patch.py')
+    page_patch = importlib.util.module_from_spec(patch_spec)
+    patch_spec.loader.exec_module(page_patch)
+    admin = page_patch.patch_admin(admin)
+    ajax = page_patch.patch_ajax(ajax)
     output.mkdir(parents=True)
     (output / 'DKEngine').mkdir()
     (output / 'admin.php').write_text(admin)
     (output / 'DKEngine/ajax.php').write_text(ajax)
     for source in (BASE / 'web').iterdir():
-        if source.suffix in {'.php', '.js', '.html'}:
+        if source.suffix in {'.php', '.js', '.html', '.css'}:
             shutil.copyfile(source, output / 'DKEngine' / source.name)
     print(f'Built {output}: exact source hashes matched; source inputs untouched; {len(backgrounds)} external background photos verified; no media copied')
 
