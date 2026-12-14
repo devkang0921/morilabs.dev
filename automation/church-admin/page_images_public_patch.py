@@ -26,3 +26,18 @@ def patch_notice(source):
                 $legacyPopups = json_decode($noticeData['notice_content'], true) ?? [];
                 $popups = church_page_image_items($noticeData['content'] ?? '', 'popup', $legacyPopups);""", 1)
     return source.replace('htmlspecialchars($img)', "htmlspecialchars($img, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')")
+
+
+def patch_index(source):
+    """Replace only the audited static carousel; retain layout and notice query."""
+    start = source.index('echo generateMainCarousel([')
+    end = source.index(']);', start) + 3
+    expected = [f'./assets/images/custom/main2-{i}.jpeg?1' for i in (*range(2, 10), 11, 12)]
+    expected.append('./assets/images/custom/main-8.jpeg?1')
+    expected.extend(f'./assets/images/custom/main-{i}.jpg?2' for i in range(11, 63))
+    if re.findall("'([^']+)'", source[start:end]) != expected or "include('default/notice.php')" not in source[:start]:
+        raise ValueError('Homepage photos changed; check prior sequence')
+    return source[:start] + """require_once __DIR__ . '/DKEngine/page-images-public.php';
+      $heroPhotos = church_page_image_items($noticeData['content'] ?? '', 'hero');
+      if ($heroPhotos) echo generateMainCarousel(array_column($heroPhotos, 'image_url'));
+      else echo '<div class="bg-dark h-100"></div>';""" + source[end:]

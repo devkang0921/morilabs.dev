@@ -994,6 +994,10 @@
         $(`shorts-go-${index}`).addEventListener('click', () => {
             if (!initialized || busy || !canVisit(index)) return;
             setStep(index);
+            if (index === 3 && sourceType() === 'youtube' && !['rendering','completed'].includes(currentJob?.status)) return task($('shorts-go-3'), async () => {
+                await saveDraft(false, true);
+                await refreshQueue();
+            });
         });
     }
     // Legacy uploaded drafts stay usable, but new source input is URL-only.
@@ -2515,13 +2519,14 @@
     form.elements.sourcePublishedDate.addEventListener('input', () => { changed(); previewIntro(); refreshBodyHeaders(); });
     introEnabled.addEventListener('change', changed);
     form.elements.youtubeUrl.addEventListener('input', changed);
-    function saveDraft(includeFile = false) {
+    function saveDraft(includeFile = false, restoreVideo = false) {
         const generation = projectGeneration;
         const projectId = draft.projectId;
         pendingSaves++;
         const version = revision;
         const body = new FormData();
         body.append('action', 'saveDraft');
+        if (restoreVideo) body.append('restoreVideo', '1');
         if (projectId) body.append('projectId', projectId);
         body.append('title', form.elements.title.value);
         body.append('sourcePublishedDate', form.elements.sourcePublishedDate.value);
@@ -2594,7 +2599,8 @@
         if (!validYoutubeUrl(form.elements.youtubeUrl.value)) throw new Error('공개 단일 YouTube 영상 링크를 입력해 주세요.');
         await saveDraft(true);
         setStep(3);
-        await saveDraft();
+        await saveDraft(false, true);
+        await refreshQueue();
         createStatus.textContent = '';
     }));
     async function startSourceAction(action) {
@@ -2937,6 +2943,23 @@
         if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncCue).observe(frame);
         syncCue(); return wrapper;
     }
+    function drawRestorePreview(item) {
+        const preview = item.restorePreview;
+        if (preview?.candidates?.length !== 3 || unsavedCaptions.size || activeCaptionEditor) return;
+        const key = `restore:${item.id}:${preview.id}`;
+        if (candidateKey === key) return;
+        candidateKey = key;
+        const cards = preview.candidates.map(candidate => {
+            const card = node('article', 'shorts-candidate');
+            const video = node('video', '');
+            video.controls = true; video.preload = 'metadata'; video.playsInline = true;
+            video.src = `${endpoint}?action=preview&id=${encodeURIComponent(preview.id)}&candidateId=${encodeURIComponent(candidate.id)}`;
+            card.append(video, node('p', '', `후보 ${candidate.id} · 복사 완료 후 선택·편집할 수 있습니다.`));
+            return card;
+        });
+        $('shorts-candidates').replaceChildren(...cards);
+        $('shorts-finalize').disabled = true;
+    }
     function drawCandidates(item) {
         if (!Array.isArray(item.candidates) || item.candidates.length !== 3) return;
         const key = item.id + JSON.stringify(item.candidates);
@@ -3097,6 +3120,7 @@
             $('shorts-finalize').disabled = true;
         }
         if (item.status === 'awaiting_selection') drawCandidates(item);
+        else if (item.restorePreview) drawRestorePreview(item);
         if (step === 4 && selected && sequenceCandidate?.id !== selected.candidateIds[0]) prepareSequence();
         updateNavigation();
         if (['rendering','completed'].includes(item.status) && step === 3) setStep(4, false);
@@ -3425,13 +3449,15 @@
                 column.dataset.reviewId = item.id;
                 const card = node('article','content-card h-100');
                 const date = new Date(item.completedAt).toLocaleString('ko-KR', {timeZone:'Asia/Seoul'});
+                const automated = item.automated === true;
+                if (automated) card.append(node('span','badge rounded-pill bg-primary-subtle text-primary-emphasis mb-2','자동 제작'));
                 card.append(node('h6','fw-bold',item.title || item.id), node('p','small text-muted',`완성: ${date} (한국 시간)`));
                 const video = node('video','shorts-review-video');
                 video.controls = true; video.preload = 'none'; video.playsInline = true;
                 const url = '/DKEngine/shorts-review.php?action=video&id=' + encodeURIComponent(item.id);
                 video.src = url;
                 const note = node('p','small text-danger mt-2');
-                video.addEventListener('error', () => { note.textContent = '영상을 불러오지 못했습니다. 로그인 또는 최근 20개 보관 여부를 확인해 주세요.'; });
+                video.addEventListener('error', () => { note.textContent = '영상을 불러오지 못했습니다. 로그인 상태와 영상 보관 여부를 확인해 주세요.'; });
                 const download = node('a','btn btn-outline-primary btn-sm','MP4 다운로드'); download.href = url+'&download=1';
                 const remove = node('button','shorts-button shorts-review-delete','삭제');
                 remove.type = 'button';
@@ -3459,16 +3485,29 @@
                     await refresh();
                 });
                 const actions = node('div','shorts-actions shorts-review-actions');
+                actions.append(download);
                 const reedit = node('button','shorts-button','수정 후 다시 제작');
                 reedit.type = 'button';
-                reedit.addEventListener('click', () => task(reedit, async () => {
-                    await saveBeforeLeaving();
-                    const result = await post('reedit', {reviewId:item.id});
-                    applyProject(result.draft); showEditor(true); selectSubTab(0);
-                    await refreshQueue();
-                    createStatus.textContent = '새 프로젝트로 설정을 복사했습니다. 원본 완성본은 유지되며 분석·최종 제작·업로드는 자동 실행하지 않습니다.';
-                }));
-                actions.append(download, reedit, remove);
+                if (automated) {
+                    if (/^a070feed[a-f0-9]{24}$/.test(item.id) && window.openShortsAutomationEdit) {
+                        reedit.addEventListener('click', async () => {
+                            reedit.disabled = true;
+                            try { await window.openShortsAutomationEdit(item.id); }
+                            catch (error) { note.textContent = error.message; }
+                            finally { reedit.disabled = false; }
+                        });
+                        actions.append(reedit);
+                    }
+                } else {
+                    reedit.addEventListener('click', () => task(reedit, async () => {
+                        await saveBeforeLeaving();
+                        const result = await post('reedit', {reviewId:item.id});
+                        applyProject(result.draft); showEditor(true); selectSubTab(0);
+                        await refreshQueue();
+                        createStatus.textContent = '새 프로젝트로 설정을 복사했습니다. 원본 완성본은 유지되며 분석·최종 제작·업로드는 자동 실행하지 않습니다.';
+                    }));
+                    actions.append(reedit, remove);
+                }
                 card.append(video,actions,note);
                 if (item.musicAttribution) {
                     const credit = node('p', 'small text-muted mt-3', item.musicAttribution);

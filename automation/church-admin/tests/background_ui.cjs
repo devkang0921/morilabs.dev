@@ -397,6 +397,12 @@ if (require.main === module) (async () => {
     assert.match(dialog, /<footer[^>]*>[\s\S]*id="shorts-card-cancel"[\s\S]*id="shorts-card-close"[^>]*class="shorts-button primary"/);
     assert.match(panel, /\.shorts-review-video[^}]*width:min\(100%,270px,39\.375vh\)[^}]*aspect-ratio:9\/16/);
     const reviewItem = {id:'review-123', title:'완성 말씀', completedAt:'2026-01-01T00:00:00Z'};
+    const mixedReviews = app({reviewItems:[{...reviewItem, id:'a070feed'+'a'.repeat(24), automated:true},reviewItem]});
+    await settle();
+    const mixedList = mixedReviews.get('shorts-list');
+    assert.equal(mixedList.querySelectorAll('video').length, 2);
+    assert.ok(mixedList.querySelectorAll('span').some(el => el.textContent === '자동 제작'));
+    assert.equal(mixedList.querySelectorAll('button').filter(el => el.textContent === '삭제').length, 1);
     const cancelled = app({reviewItems:[reviewItem], confirm:false}); await settle();
     await cancelled.get('shorts-list').querySelectorAll('button').find(button => button.textContent === '삭제').click();
     assert.equal(cancelled.posts().length, 0, 'cancelled confirmation never deletes');

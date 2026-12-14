@@ -8,10 +8,53 @@
 .page-image-body label { font-size: 13px; color: #475467; }
 .page-images-global { display: block; margin-bottom: 20px; }
 .page-images-empty { grid-column: 1 / -1; padding: 48px 16px; text-align: center; color: #667085; border: 1px dashed #d0d5dd; border-radius: 12px; }
+.admin-header .container { flex-wrap: wrap; gap: 10px 20px; }
+.admin-header h5 { margin-right: auto; }
+.admin-actions { order: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.admin-actions .btn { display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; border-radius: 7px; font-weight: 600; white-space: nowrap; }
+.admin-actions form { display: flex; margin: 0; }
+.admin-actions .bi { display: inline-flex; font-size: 15px; }
+.admin-actions .admin-logout { background: #fff3e8; border-color: #ffbd86; color: #a13e06; }
+.admin-actions .admin-logout:hover, .admin-actions .admin-logout:focus-visible { background: #ffe3c9; border-color: #ee8a3a; color: #893303; }
 .page-images-status { font-size: 12px; color: #475467; margin: 0; max-width: 360px; }
+@media (max-width: 991px) {
+    .page-images-status { order: 2; max-width: none; flex-basis: 100%; }
+    .admin-header .container .admin-actions { margin-left: auto; }
+}
 @media (max-width: 700px) {
-    .admin-header .container { flex-wrap: wrap; gap: 12px; }
-    .page-images-status { max-width: none; flex-basis: 100%; }
+    .admin-actions { gap: 6px; }
+    .admin-actions .btn { padding: 7px 9px; font-size: 13px; gap: 5px; }
     .page-images-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
     .page-images-toolbar { align-items: flex-start; }
 }
+:is(#hero, #gallery) .page-images-toolbar { margin-bottom: 8px; }
+.hero-sort-help { color: #52647a; font-size: 14px; margin: 0 0 20px; }
+:is(#hero, #gallery) .page-images-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+:is(#hero, #gallery) .page-image-card { position: relative; box-shadow: 0 2px 6px #192d4808; }
+:is(#hero, #gallery) .page-image-card > img { height: auto; aspect-ratio: 16/9; object-fit: cover; object-position: center 20%; padding: 0; cursor: grab; }
+:is(#hero, #gallery) .page-image-body { padding: 12px; gap: 10px; }
+:is(#hero, #gallery) .page-image-body strong { position: absolute; top: 10px; left: 10px; background: #132033d9; color: white; border-radius: 6px; padding: 4px 9px; font-size: 13px; pointer-events: none; }
+:is(#hero, #gallery) .page-image-card:first-child strong { background: #095ed5; }
+:is(#hero, #gallery) .page-image-actions { justify-content: flex-end; }
+:is(#hero, #gallery) .page-image-actions a { margin-right: auto; }
+.hero-sort-handle { background: #f2f5f9; color: #384d64; border: 0; border-radius: 6px; font-weight: 600; font-size: 14px; padding: 7px; cursor: grab; touch-action: none; }
+.hero-sort-handle:hover { color: #095ed5; background: #e8f1ff; }
+:is(#hero, #gallery) .hero-sort-chosen { border-color: #4189e5; box-shadow: 0 8px 22px #12295426; }
+:is(#hero, #gallery) .hero-sort-ghost { opacity: .38; }
+
+.gallery-groups { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:22px; }
+.gallery-groups .btn { padding:8px 14px; font-weight:600; background:#f1f5f9; color:#475569; border-radius:8px; }
+.gallery-groups .btn[aria-pressed="true"] { background:#145ed2; color:white; }
+#gallery .page-image-card > img { aspect-ratio:4/3; object-position:center; }
+#gallery .gallery-groups .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+#gallery .gallery-groups .gallery-add { color:#145ed2; background:white; border:1px dashed #83a9e7; }
+#gallery .gallery-groups .btn:not([aria-pressed="true"]):hover { background:#e8f1ff; color:#095ed5; }
+#gallery .gallery-groups .page-images-empty { flex-basis:100%; margin:12px 0 0; }
+#gallery .page-images-toolbar { flex-wrap:wrap; gap:8px; }
+#gallery .page-images-toolbar h5 { margin-right:auto; overflow-wrap:anywhere; }
+.gallery-dialog { width:min(380px, 92vw); border:0; border-radius:14px; padding:24px; box-shadow:0 16px 64px #14274433; }
+.gallery-dialog::backdrop { background:#13203366; }
+.gallery-dialog form { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; }
+.gallery-dialog label { width:100%; font-weight:700; overflow-wrap:anywhere; }
+.gallery-dialog .form-control { width:100%; margin-bottom:10px; }
+.gallery-dialog .btn { padding:7px 18px; }

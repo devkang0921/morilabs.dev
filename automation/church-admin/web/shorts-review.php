@@ -54,13 +54,22 @@ session_write_close(); // Seeking/download must not lock out other admin request
 $action = $_GET['action'] ?? 'list';
 if ($action === 'list') {
     $items = [];
+    $includeAutomation = admin_has_automation_role();
     foreach (@scandir(SHORTS_ROOT) ?: [] as $id) {
-        if (shorts_is_automation_output($id)) continue;
+        $automated = shorts_is_automation_output($id);
+        if ($automated && !$includeAutomation) continue;
         $item = shorts_bundle(SHORTS_ROOT, $id);
-        if ($item !== null) $items[] = $item;
+        if ($item === null) continue;
+        $item['automated'] = $automated;
+        $items[] = $item;
     }
     usort($items, fn($a, $b) => shorts_timestamp($b['completedAt']) <=> shorts_timestamp($a['completedAt']));
-    $items = array_slice($items, 0, 20);
+    // Keep the manual and automatic display windows independent, without deleting media.
+    $remaining = ['manual' => 20, 'automatic' => 50];
+    $items = array_values(array_filter($items, static function ($item) use (&$remaining) {
+        $group = $item['automated'] ? 'automatic' : 'manual';
+        return $remaining[$group]-- > 0;
+    }));
     header('Content-Type: application/json; charset=utf-8');
     if ($_SERVER['REQUEST_METHOD'] !== 'HEAD') echo json_encode(['items' => $items], JSON_UNESCAPED_UNICODE);
     exit;

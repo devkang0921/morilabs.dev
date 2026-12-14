@@ -9,6 +9,7 @@ from contextvars import ContextVar
 import os
 import re
 import stat
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -446,6 +447,28 @@ def delete_project(request, jobs, job_id, jobs_path, uid, gid, review_path=None)
             os.close(folder)
 
 
+def _reflink_media(incoming, out):
+    """Try Linux copy-on-write into a fresh exclusive file, never a hardlink."""
+    if not sys.platform.startswith('linux'):
+        return False
+    before = os.fstat(incoming)
+    try:
+        # FICLONE is not exposed by fcntl before Python 3.12.
+        fcntl.ioctl(out, getattr(fcntl, 'FICLONE', 0x40049409), incoming)
+    except OSError:
+        # Unsupported filesystem or cross-device copy. Reset any partial result.
+        os.ftruncate(out, 0)
+        os.lseek(out, 0, os.SEEK_SET)
+        os.lseek(incoming, 0, os.SEEK_SET)
+        return False
+    after = os.fstat(incoming)
+    if (os.fstat(out).st_size != before.st_size or after.st_size != before.st_size or
+            after.st_mtime_ns != before.st_mtime_ns):
+        raise ValueError('Original changed during media clone')
+    os.fsync(out)
+    return True
+
+
 def _copy_file(source, target, name, uid, gid, limit):
     from queue_worker import copy_source
     incoming = regular(source, name, limit)
@@ -453,7 +476,8 @@ def _copy_file(source, target, name, uid, gid, limit):
         out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                       0o600, dir_fd=target)
         with os.fdopen(out, 'wb') as stream:
-            copy_source(incoming, stream)
+            if not (name == 'source' or name.endswith('.mp4')) or not _reflink_media(incoming, out):
+                copy_source(incoming, stream)
             os.fchown(stream.fileno(), uid, gid)
     finally:
         os.close(incoming)
@@ -533,6 +557,17 @@ def clone_project(queue, request, jobs, job_id, record, manifest, uid, gid):
         fcntl.flock(source, fcntl.LOCK_SH | fcntl.LOCK_NB)
         if exists(source, LOCAL_TOMBSTONE):
             raise ValueError('Source project was deleted')
+        if record.get('sourceType') == 'youtube' or record.get('youtubeUrl'):
+            from youtube_source import canonical_url
+            url = canonical_url(record.get('youtubeUrl'))
+            video = url.rsplit('=', 1)[1]
+            # A prior cache-only clone has an upload manifest by design. Its
+            # queue request still identifies the original YouTube video.
+            origin = read_json(source, 'manifest.json')
+            if (canonical_url(previous.get('youtubeUrl')) != url or
+                    (origin.get('sourceType') == 'youtube' and canonical_url(origin.get('youtubeUrl')) != url) or
+                    any(item.get('sourceVideoId', video) != video for item in (record, previous))):
+                raise ValueError('Clone YouTube source mismatch')
         try:
             existing = child_dir(jobs, job_id)
         except FileNotFoundError:
@@ -604,9 +639,10 @@ def clone_project(queue, request, jobs, job_id, record, manifest, uid, gid):
                     re.fullmatch(r'transcript-[0-9]{3}\.json', name) or
                     re.fullmatch(r'transcript-correction-[0-9a-f]{64}\.json', name)):
                 _copy_file(source, stage, name, uid, gid, JSON_LIMIT)
+        from candidate_pipeline import PREVIEW_VERSION
         for row in candidates:
             name = row['previewFile']
-            if exists(source, name):
+            if row.get('previewVersion') == PREVIEW_VERSION and exists(source, name):
                 _copy_file(source, stage, name, uid, gid, MAX_SOURCE)
         atomic_json(stage, 'candidates.json', candidates, uid, gid)
         atomic_json(stage, 'manifest.json', manifest, uid, gid)

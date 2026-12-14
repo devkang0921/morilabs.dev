@@ -165,12 +165,15 @@ CALLBACK
     admin = admin[:start] + initialization + admin[end:]
     admin = replace_once(admin, '<body id="protected-content" style="display: none;">', '<body id="protected-content">')
     admin = admin.replace("url: './DKEngine/ajax'", "url: './DKEngine/ajax.php'")
+    admin = replace_once(admin, '<div>\n\t\t\t\t\t\t<a href="./" class="btn btn-outline-secondary btn-sm me-2 px-3">홈페이지</a>',
+        '<div class="admin-actions">\n'
+        '<a href="./" class="btn btn-outline-secondary btn-sm"><i class="bi bi-house-door" aria-hidden="true"></i>홈페이지</a>')
     admin = replace_once(admin, '<button class="btn btn-primary btn-sm submit px-4">변경사항 저장</button>',
-        '<button class="btn btn-primary btn-sm submit px-4">변경사항 저장</button>\n'
-        '<form method="post" action="/admin" class="d-inline ms-2">'
+        '<button class="btn btn-primary btn-sm submit"><i class="bi bi-floppy" aria-hidden="true"></i>변경사항 저장</button>\n'
+        '<form method="post" action="/admin">'
         '<input type="hidden" name="admin_action" value="logout">'
         '<input type="hidden" name="csrf" value="<?=htmlspecialchars($_SESSION[\'csrf\'], ENT_QUOTES, \'UTF-8\')?>">'
-        '<button class="btn btn-outline-secondary btn-sm" type="submit">로그아웃</button></form>')
+        '<button class="btn btn-sm admin-logout" type="submit"><i class="bi bi-box-arrow-right" aria-hidden="true"></i>로그아웃</button></form>')
     anchor = '<li class="nav-item ms-auto d-flex align-items-center">'
     admin = replace_once(admin, anchor,
         '<li class="nav-item" role="presentation"><button class="nav-link" id="shorts-tab" '

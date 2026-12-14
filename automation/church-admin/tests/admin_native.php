@@ -212,6 +212,30 @@ foreach ($cases as [$login, $expired, $method, $get, $range, $status, $expected]
     check($exit === 0 && $err === '' && str_contains($out, '|STATUS=' . $status)
         && ($expected === null || str_contains($out, $expected)), 'actual review endpoint ' . json_encode($get) . ' ' . $status . ' ' . $err);
 }
+// Automatic results are visible only to the existing automation role, outside the manual quota.
+foreach (['automation','full','shorts'] as $role) {
+    $session = str_replace('admin_role|s:4:"full";', 'admin_role|'.serialize($role), $memorySession);
+    $fixtures = <<<'PHP'
+$autoId = 'a070feed'.str_repeat('a',24);
+foreach (array_merge([$autoId], range(1,20)) as $n) {
+    $id = is_int($n) ? 'manual-'.$n : $n;
+    $base = 'fixture://review/'.$id;
+    $metadata['id'] = $id;
+    $metadata['completedAt'] = gmdate('Y-m-d\TH:i:s\Z', time()-($id === $autoId ? 1 : 120));
+    AdminMemoryFiles::$nodes[$base] = ['mode'=>0040700];
+    AdminMemoryFiles::$nodes[$base.'/review.json'] = ['mode'=>0100600,'data'=>json_encode($metadata)];
+    AdminMemoryFiles::$nodes[$base.'/preview.mp4'] = ['mode'=>0100600,'data'=>'0123456789'];
+}
+PHP;
+    $code = $sources['admin-auth.php'] . substr($library,5) . substr($sources['_memory_fs.php'],5)
+        . '$testLogin=true;$testExpired=false;$_SERVER=["REQUEST_METHOD"=>"GET"];$_GET=[];'
+        . $session . $fixtures . substr($endpoint,5);
+    [$exit,$out,$err] = subprocess($code);
+    $items = json_decode(explode('|STATUS=', $out)[0],true)['items'] ?? [];
+    check($exit===0 && $err==='' && count($items)===($role==='automation'?21:20)
+        && ($items[0]['automated']??false)===($role==='automation')
+        && str_contains($out, 'a070feed')===($role==='automation'), 'combined review list '.$role.' '.$err);
+}
 // Exercise all three public routes against one capability, without an admin session.
 $publicEndpoint = preg_replace('/^require __DIR__ .*;$/m', '', $sources['shorts-public.php']);
 $publicId = 'a070feed' . str_repeat('a', 24);

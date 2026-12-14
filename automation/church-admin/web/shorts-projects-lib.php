@@ -246,7 +246,7 @@ function shorts_project_usage(string $path, array $draft, string $root, string $
         $job = shorts_job($root, $id, $owner);
         if (!$job || ($job['requestPhase'] ?? '') === 'download') continue;
         $usage['analyses'][] = ['id'=>$id, 'sourceJobId'=>$job['sourceJobId'] ?? $id,
-            'batch'=>count($usage['analyses']) + 1, 'createdAt'=>$job['createdAt'] ?? $draft['createdAt'] ?? ''];
+            'cloneFromJobId'=>$job['cloneFromJobId'] ?? null, 'batch'=>count($usage['analyses']) + 1, 'createdAt'=>$job['createdAt'] ?? $draft['createdAt'] ?? ''];
         foreach (shorts_ai_directories($root . '/' . $id . '/ai-design') as $dir) {
             $request = shorts_json($dir . '/request.json');
             if ($request && ($request['projectId'] ?? null) === $draft['projectId']) {
@@ -257,7 +257,7 @@ function shorts_project_usage(string $path, array $draft, string $root, string $
     return $usage;
 }
 function shorts_project_usage_fields(array &$draft, array $usage): void {
-    $draft['analysisUsed'] = count($usage['analyses']);
+    $draft['analysisUsed'] = shorts_paid_analysis_count($usage);
     $draft['aiDesignUsed'] = count($usage['designs']);
     $draft['analysisHistory'] = $usage['analyses'];
 }
@@ -388,5 +388,162 @@ function shorts_project_prune(string $base, string $root, string $owner, ?string
         if ($draft['projectId'] === $keepId) continue;
         shorts_project_delete($base, $root, $owner, $draft);
         $excess--;
+    }
+}
+
+function shorts_paid_analysis_count(array $usage): int {
+    return count(array_filter($usage['analyses'], static fn($entry) => !shorts_queue_id($entry['cloneFromJobId'] ?? null)));
+}
+
+// Validate the public automation projection only. Private media and the ledger stay worker-side.
+function shorts_automation_source(string $root, string $owner, string $id): ?array {
+    $exports = $root . '/.automation-edits';
+    $path = $exports . '/' . $id;
+    if (!preg_match('/\Aa070feed[a-f0-9]{24}\z/D', $id) || is_link($exports) || !is_dir($exports)
+        || is_link($path) || !is_dir($path)) return null;
+    $job = shorts_json($path . '/request.json');
+    $status = shorts_json($path . '/status.json');
+    $selection = shorts_json($path . '/selection.json');
+    if (($job['id'] ?? null) !== $id || ($job['owner'] ?? null) !== $owner
+        || ($job['phase'] ?? null) !== 'analyze' || ($job['sourceType'] ?? null) !== 'youtube'
+        || !is_string($job['sourceVideoId'] ?? null)
+        || shorts_youtube_url($job['youtubeUrl'] ?? null) !== 'https://www.youtube.com/watch?v=' . $job['sourceVideoId']
+        || ($status['id'] ?? null) !== $id || ($status['status'] ?? null) !== 'completed'
+        || !is_array($selection['design'] ?? null) || ($selection['autoUploadYoutube'] ?? null) !== false) return null;
+    return ['job'=>$job, 'selection'=>$selection, 'status'=>$status];
+}
+
+function shorts_cache_source(string $root, string $owner, $id, string $url): ?array {
+    $job = shorts_job($root, $id, $owner);
+    if (!$job || ($job['phase'] ?? '') !== 'analyze' || ($job['requestPhase'] ?? '') === 'download'
+        || ($job['sourceType'] ?? '') !== 'youtube' || shorts_youtube_url($job['youtubeUrl'] ?? null) !== $url) return null;
+    $path = $root . '/' . $id;
+    $state = shorts_json($path . '/status.json');
+    if (is_link($path . '/delete-request.json')) return null;
+    if (file_exists($path . '/delete-request.json')) {
+        if (!shorts_project_retained_completion($root, $id)) return null;
+    } elseif (!in_array($state['status'] ?? '', ['awaiting_selection','completed'], true)) return null;
+    return $job;
+}
+
+// Collapse descendants of a single analysis, not independent rounds of the same video.
+function shorts_analysis_origin(string $root, string $owner, array $job): string {
+    $seen = [];
+    while (shorts_queue_id($job['cloneFromJobId'] ?? null)) {
+        $parent = $job['cloneFromJobId'];
+        if (isset($seen[$parent])) break;
+        $seen[$parent] = true;
+        $job = shorts_job($root, $parent, $owner);
+        if (!$job) return $parent;
+    }
+    return $job['id'];
+}
+
+// Called under the workspace lock on STEP02 entry, never from list/poll requests.
+function shorts_restore_video(string $root, string $owner, string $path, array &$draft, array &$usage, array $music): void {
+    $url = shorts_youtube_url($draft['youtubeUrl'] ?? null);
+    if (!$url || ($draft['sourceType'] ?? '') !== 'youtube' || ($draft['step'] ?? null) !== 3
+        || !isset($draft['projectId']) || !trim($draft['title'] ?? '') || !shorts_draft_fields($draft)) return;
+    $current = shorts_job($root, $draft['id'] ?? null, $owner);
+    if ($current && ($current['requestPhase'] ?? '') === 'download') {
+        if (!in_array(shorts_job_state($root . '/' . $current['id'], $current)['status'], ['source_ready','failed'], true)) return;
+        $current = null;
+    }
+    $known = [];
+    $local = null;
+    foreach ($usage['analyses'] as $entry) {
+        $job = shorts_job($root, $entry['id'], $owner);
+        if (!$job || shorts_youtube_url($job['youtubeUrl'] ?? null) !== $url) continue;
+        $known[shorts_analysis_origin($root, $owner, $job)] = true;
+        if (shorts_cache_source($root, $owner, $job['id'], $url)
+            || (isset($job['cloneFromJobId']) && in_array(shorts_job_state($root . '/' . $job['id'], $job)['status'], ['queued','analyzing'], true))) $local = $job;
+    }
+    $rounds = [];
+    foreach (scandir($root) ?: [] as $id) {
+        $job = shorts_cache_source($root, $owner, $id, $url);
+        if (!$job) continue;
+        $origin = shorts_analysis_origin($root, $owner, $job);
+        if (isset($known[$origin]) || isset($rounds[$origin]) && $origin !== $id) continue;
+        $rounds[$origin] = ['job'=>$job];
+    }
+    $exports = $root . '/.automation-edits';
+    if (admin_has_automation_role() && !is_link($exports) && is_dir($exports)) {
+        foreach (scandir($exports) ?: [] as $id) {
+            if (isset($known[$id]) || isset($rounds[$id])) continue;
+            $export = shorts_automation_source($root, $owner, $id);
+            if ($export && shorts_youtube_url($export['job']['youtubeUrl']) === $url)
+                $rounds[$id] = ['job'=>$export['job'], 'automation'=>true];
+        }
+    }
+    if (!$current && $local && empty($draft['selection'])) {
+        $draft['id'] = $local['id'];
+        $draft['sourceJobId'] = $local['sourceJobId'] ?? $local['id'];
+        if (isset($local['cloneFromJobId'])) $draft['cloneFromJobId'] = $local['cloneFromJobId'];
+        $draft['sourceReady'] = (bool)shorts_cache_source($root, $owner, $local['id'], $url);
+        $current = $local;
+        if (!$rounds) shorts_project_save($path, $draft);
+    }
+    if (!$rounds) return;
+    usort($rounds, static fn($a,$b) => ($a['job']['analysisBatch'] ?? 1) <=> ($b['job']['analysisBatch'] ?? 1));
+    $history = [];
+    foreach ($rounds as $entry) {
+        $entry['batch'] = count($usage['analyses']) + count($history) + 1;
+        $history[$entry['job']['id']] = $entry;
+    }
+    $activate = !$current && empty($draft['selection']) ? array_key_last($history) : null;
+    shorts_publish_clones($root, $owner, $path, $draft, $usage, $history, $activate, $music, true);
+}
+
+function shorts_publish_clones(string $root, string $owner, string $copyPath, array &$copy, array &$cloneUsage,
+    array $cloneHistory, ?string $oldId, array $music, bool $import = false): void {
+    $unavailable = $copy['unavailableAnalyses'] ?? 0;
+    $publications = [];
+    $copy['jobIds'] ??= [];
+    foreach ($cloneHistory as $sourceId => $entry) {
+        $cloneId = bin2hex(random_bytes(16));
+        $settings = ($import || $sourceId === $oldId) ? $copy
+            : array_merge(shorts_draft_fields($entry['job']), $entry['draft'] ?? []);
+        // Editing snapshots retain design/selection, but never old identity, paid work or preview state.
+        $snapshot = shorts_draft_fields($settings);
+        $priorSelection = $import ? [] : ($settings['selection'] ?? []);
+        unset($priorSelection['bodyPreviewRevision']);
+        // Cache clones preserve correction files and their revisions unchanged.
+        $restoredSelection = shorts_selection($priorSelection, $music);
+        if ($restoredSelection) $snapshot['selection'] = $restoredSelection;
+        $snapshot = array_merge($snapshot, ['id'=>$cloneId, 'projectId'=>$copy['projectId'],
+            'cloneFromJobId'=>$sourceId, 'sourceJobId'=>$cloneId, 'autoUploadYoutube'=>false,
+            'unavailableAnalyses'=>$unavailable, 'step'=>3]);
+        $staging = $root . '/.upload-' . $cloneId . '-' . bin2hex(random_bytes(8));
+        if (!mkdir($staging, 0700)) throw new RuntimeException('clone staging');
+        // Deliberately no requestPhase: this is cache-only, not a paid analysis request.
+        $request = array_merge(shorts_draft_fields($snapshot), ['id'=>$cloneId, 'owner'=>$owner,
+            'projectId'=>$copy['projectId'], 'phase'=>'analyze', 'cloneFromJobId'=>$sourceId,
+            'analysisBatch'=>$entry['batch'], 'autoUploadYoutube'=>false]);
+        if (!empty($entry['automation'])) {
+            $request['analysisBatch'] = 1;
+            $request['cloneFromAutomation'] = true;
+            $snapshot['cloneFromAutomation'] = true;
+        }
+        shorts_atomic($staging . '/request.json', $request);
+        shorts_project_snapshot($copyPath, $snapshot);
+        $publications[$staging] = $root . '/' . $cloneId;
+        $copy['jobIds'][] = $cloneId;
+        $cloneUsage['analyses'][] = ['id'=>$cloneId, 'sourceJobId'=>$cloneId,
+            'cloneFromJobId'=>$sourceId, 'batch'=>$entry['batch'], 'createdAt'=>gmdate('Y-m-d\TH:i:s\Z')];
+        if ($sourceId === $oldId) {
+            $copy['cloneFromJobId'] = $sourceId;
+            $copy['sourceReady'] = false;
+            if (!empty($entry['automation'])) $copy['cloneFromAutomation'] = true;
+            $copy['id'] = $cloneId;
+            $copy['sourceJobId'] = $cloneId;
+            if ($restoredSelection) $copy['selection'] = $restoredSelection;
+        }
+    }
+    // Persist the complete new identity/history before publishing any immutable worker requests.
+    shorts_atomic($copyPath . '/usage.json', $cloneUsage);
+    shorts_project_usage_fields($copy, $cloneUsage);
+    shorts_project_save($copyPath, $copy);
+    foreach ($publications as $staging => $path) {
+        if (!rename($staging, $path)) throw new RuntimeException('clone publish');
     }
 }

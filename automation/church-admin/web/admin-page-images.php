@@ -1,4 +1,6 @@
 <?php
+if (!function_exists('church_page_image_items')) require_once __DIR__ . '/page-images-public.php';
+const PAGE_IMAGES_FIXED = ['news', 'prayer', 'mercy', 'popup', 'hero'];
 // Page image documents are authoritative; legacy slots are compatibility projections only.
 function page_images_json($raw): array {
     if ($raw === null || $raw === '') return [];
@@ -17,8 +19,19 @@ function page_images_document(array $row): array {
         if (!is_array($doc) || ($doc['version'] ?? null) !== 1 || !is_array($doc['pages'] ?? null)) {
             throw new RuntimeException('지원하지 않는 이미지 데이터 버전입니다.');
         }
+        if (!array_key_exists('hero', $doc['pages'])) $doc['pages']['hero'] = church_page_image_items([], 'hero');
+        $tabs = array_key_exists('galleryTabs', $doc)
+            ? church_validate_gallery_tabs($doc['galleryTabs']) : CHURCH_DEFAULT_GALLERY_TABS;
+        if ($tabs === null) throw new RuntimeException('갤러리 탭 정보가 손상되었습니다.');
+        $doc['galleryTabs'] = $tabs;
+        $keys = array_column($tabs, 'id');
+        $pageKeys = array_merge(PAGE_IMAGES_FIXED, $keys);
+        $doc['pages'] = array_intersect_key($doc['pages'], array_flip($pageKeys));
+        foreach ($keys as $key) {
+            if (!array_key_exists($key, $doc['pages'])) $doc['pages'][$key] = church_gallery_defaults($key);
+        }
         $ids = [];
-        foreach (['news', 'prayer', 'mercy', 'popup'] as $page) {
+        foreach ($pageKeys as $page) {
             if (!isset($doc['pages'][$page]) || !is_array($doc['pages'][$page])
                 || array_values($doc['pages'][$page]) !== $doc['pages'][$page]) {
                 throw new RuntimeException('이미지 목록이 손상되었습니다.');
@@ -33,7 +46,8 @@ function page_images_document(array $row): array {
             }
         }
     } else {
-        $doc = ['version' => 1, 'pages' => ['news' => [], 'prayer' => [], 'mercy' => [], 'popup' => []]];
+        $doc = ['version' => 1, 'galleryTabs' => CHURCH_DEFAULT_GALLERY_TABS, 'pages' => ['news' => [], 'prayer' => [], 'mercy' => [], 'popup' => [], 'hero' => church_page_image_items([], 'hero')]];
+        foreach (CHURCH_GALLERY_TAGS as $key => $_tag) $doc['pages'][$key] = church_gallery_defaults($key);
         foreach (['news' => [1, 10], 'prayer' => [11, 13], 'mercy' => [14, 29]] as $page => $range) {
             for ($i = $range[0]; $i <= $range[1]; $i++) {
                 $url = $content['img' . $i] ?? '';
@@ -70,24 +84,65 @@ function page_images_merge(array $row, array $request, array $uploads): array {
     if (!is_array($request['pages'] ?? null) || !is_array($request['deleted'] ?? null)
         || !in_array($request['notice'] ?? null, ['Y', 'N'], true)) throw new RuntimeException('저장 요청이 불완전합니다.');
     $doc = $old;
-    $usedUploads = [];
-    foreach (['news', 'prayer', 'mercy', 'popup'] as $page) {
-        $items = $request['pages'][$page] ?? null;
-        $deleted = $request['deleted'][$page] ?? null;
-        if (!is_array($items) || array_values($items) !== $items || !is_array($deleted)
-            || count($items) > max(500, count($old['pages'][$page]))) throw new RuntimeException('이미지 목록을 확인해 주세요 (페이지당 최대 500개).');
-        $existing = [];
-        foreach ($old['pages'][$page] as $item) {
-            if (!is_array($item) || !is_string($item['id'] ?? null) || isset($existing[$item['id']])) {
-                throw new RuntimeException('기존 이미지 ID가 손상되었습니다.');
-            }
-            $existing[$item['id']] = $item;
+    $dynamic = array_key_exists('galleryTabs', $request) || array_key_exists('deletedGalleryTabs', $request);
+    $oldKeys = array_column($old['galleryTabs'], 'id');
+    if ($dynamic) {
+        $tabs = church_validate_gallery_tabs($request['galleryTabs'] ?? null);
+        $removed = $request['deletedGalleryTabs'] ?? null;
+        if ($tabs === null || !is_array($removed) || array_values($removed) !== $removed) {
+            throw new RuntimeException('탭 이름은 중복 없이 1~30자로 입력하고 삭제 목록을 확인해 주세요.');
         }
-        $seen = [];
+        $doc['galleryTabs'] = $tabs;
+    }
+    $keys = array_column($doc['galleryTabs'], 'id');
+    $missing = array_diff($oldKeys, $keys);
+    foreach ($removed ?? [] as $key) {
+        $index = array_search($key, $missing, true);
+        if ($index === false) throw new RuntimeException('삭제할 탭을 확인해 주세요.');
+        unset($missing[$index], $doc['pages'][$key]);
+    }
+    if ($missing) throw new RuntimeException('삭제 확인되지 않은 탭이 있습니다.');
+    $pages = array_merge(PAGE_IMAGES_FIXED, $keys);
+    $allPages = array_merge($pages, $removed ?? []);
+    if (array_diff(array_keys($request['pages']), $pages) || array_diff(array_keys($request['deleted']), $allPages)) {
+        throw new RuntimeException('알 수 없는 이미지 페이지입니다.');
+    }
+
+    // Track ownership globally: only gallery photos may cross page boundaries.
+    $existing = $owner = $seen = $usedUploads = [];
+    foreach ($old['pages'] as $page => $items) {
+        foreach ($items as $item) {
+            $existing[$item['id']] = $item;
+            $owner[$item['id']] = $page;
+        }
+    }
+    foreach ($allPages as $page) {
+        // Pre-gallery clients can omit entire optional groups, never individual photos.
+        if (!$dynamic && ($page === 'hero' || in_array($page, $keys, true))
+            && !array_key_exists($page, $request['pages']) && !array_key_exists($page, $request['deleted'])) {
+            foreach ($old['pages'][$page] as $item) $seen[$item['id']] = true;
+            continue;
+        }
+        $deleted = $request['deleted'][$page] ?? null;
+        if (!is_array($deleted) || array_values($deleted) !== $deleted) throw new RuntimeException('삭제 목록이 잘못되었습니다.');
+        foreach ($deleted as $id) {
+            if (!is_string($id) || ($owner[$id] ?? null) !== $page || isset($seen[$id])) {
+                throw new RuntimeException('삭제 목록이 잘못되었습니다.');
+            }
+            $seen[$id] = true;
+        }
+        if (!in_array($page, $pages, true)) continue;
+        $items = $request['pages'][$page] ?? null;
+        if (!is_array($items) || array_values($items) !== $items
+            || count($items) > max(500, count($old['pages'][$page] ?? []))) throw new RuntimeException('이미지 목록을 확인해 주세요 (페이지당 최대 500개).');
         $next = [];
         foreach ($items as $input) {
             $id = is_array($input) ? ($input['id'] ?? null) : null;
             if (!is_string($id) || !preg_match('/^[a-zA-Z0-9_-]{1,80}$/D', $id) || isset($seen[$id])) throw new RuntimeException('이미지 ID가 잘못되었습니다.');
+            if (isset($owner[$id]) && $owner[$id] !== $page
+                && (!$dynamic || !in_array($owner[$id], $oldKeys, true) || !in_array($page, $keys, true))) {
+                throw new RuntimeException('갤러리 탭 사이에서만 사진을 이동할 수 있습니다.');
+            }
             $seen[$id] = true;
             $item = $existing[$id] ?? ['id' => $id, 'image_url' => ''];
             $fileKey = 'image_' . $id;
@@ -109,13 +164,10 @@ function page_images_merge(array $row, array $request, array $uploads): array {
             }
             $next[] = $item;
         }
-        foreach ($deleted as $id) {
-            if (!is_string($id) || !isset($existing[$id]) || isset($seen[$id])) throw new RuntimeException('삭제 목록이 잘못되었습니다.');
-            $seen[$id] = true;
-        }
-        if (array_diff_key($existing, $seen)) throw new RuntimeException('기존 이미지가 요청에서 누락되었습니다. 다시 불러와 주세요.');
         $doc['pages'][$page] = $next;
     }
+    if (array_diff_key($existing, $seen)) throw new RuntimeException('기존 이미지가 요청에서 누락되었습니다. 다시 불러와 주세요.');
+    page_images_document(['content' => json_encode(['page_images' => $doc], JSON_THROW_ON_ERROR)]);
     if (array_diff_key($uploads, $usedUploads)) throw new RuntimeException('이미지에 연결되지 않은 업로드입니다.');
     $content = page_images_json($row['content'] ?? null);
     $notice = page_images_json($row['notice_content'] ?? null);
@@ -151,6 +203,18 @@ function page_images_endpoint($db): void {
         $raw = $_POST['document'] ?? null;
         if (!is_string($raw) || strlen($raw) > 2097152) throw new RuntimeException('저장 요청이 없거나 너무 큽니다.');
         $request = page_images_json($raw);
+        // Associative decoding alone cannot distinguish [] from {}.
+        $wire = json_decode($raw);
+        foreach (['galleryTabs', 'deletedGalleryTabs'] as $field) {
+            if (array_key_exists($field, $request) && !is_array($wire->$field)) throw new RuntimeException('잘못된 탭 목록입니다.');
+        }
+        foreach (['pages', 'deleted'] as $field) {
+            if (!is_object($wire->$field ?? null)) throw new RuntimeException('잘못된 페이지 목록입니다.');
+            foreach ($wire->$field as $list) {
+                if (!is_array($list)) throw new RuntimeException('잘못된 이미지 목록입니다.');
+            }
+        }
+        unset($wire);
         $uploads = [];
         $validated = [];
         foreach ($_FILES as $key => $file) {

@@ -1,5 +1,6 @@
 <?php
 // Executed entirely in memory by verify_admin.py, including SSH mode.
+eval(substr($sources['page-images-public.php'], 5));
 eval(substr($sources['admin-page-images.php'], 5));
 $row = ['content' => json_encode(['img1' => '/assets/images/upload/a.jpg', 'img11' => '/assets/images/upload/b.jpg',
     'img14' => '/assets/images/upload/c.jpg', 'unrelated' => ['preserve' => true]]), 'notice' => 'Y',
@@ -7,7 +8,7 @@ $row = ['content' => json_encode(['img1' => '/assets/images/upload/a.jpg', 'img1
     'start_date' => '', 'end_date' => '', 'custom' => 7], 'other' => ['keep' => true]])];
 $doc = page_images_document($row);
 check(count($doc['pages']['news']) === 1 && count($doc['pages']['prayer']) === 1 && count($doc['pages']['mercy']) === 1, 'page images: migrate exact legacy ranges');
-$request = $doc + ['notice' => 'Y', 'deleted' => ['news' => [], 'prayer' => [], 'mercy' => [], 'popup' => []]];
+$request = $doc + ['deletedGalleryTabs'=>[], 'notice' => 'Y', 'deleted' => ['worship'=>[], 'activity'=>[], 'interior'=>[], 'hero' => [], 'news' => [], 'prayer' => [], 'mercy' => [], 'popup' => []]];
 $next = page_images_merge($row, $request, []);
 $content = json_decode($next['content'], true);
 $notice = json_decode($next['notice_content'], true);
@@ -44,3 +45,68 @@ foreach (['{broken', 'null', '"text"'] as $invalid) {
     catch (RuntimeException $error) { check(true, 'page images: corrupt storage rejected'); }
 }
 check(page_images_document(['content' => '{}', 'notice_content' => '{}'])['pages']['popup'] === [], 'page images: empty storage supported');
+$hero = $doc['pages']['hero'];
+check(count($hero) === 63 && $hero[0]['image_url'] === './assets/images/custom/main2-2.jpeg?1', 'hero legacy index ordering');
+$r = $request;
+$r['pages']['hero'] = array_reverse($hero);
+$r['pages']['hero'][0]['upload'] = true;
+$r['pages']['hero'][] = ['id'=>'new-hero', 'upload'=>true];
+$updated = page_images_merge($row, $r, ['image_legacy-hero-63'=>'/assets/images/upload/a.jpg', 'image_new-hero'=>'/assets/images/upload/b.jpg']);
+$display = church_page_image_items($updated['content'], 'hero');
+check(count($display) === 64 && $display[0]['image_url'] === '/assets/images/upload/a.jpg' && $display[1] === $hero[61] && $display[63]['id'] === 'new-hero', 'hero replace, reorder, add and public read');
+check(page_images_document($updated)['pages']['news'] === $doc['pages']['news'], 'hero independent of news');
+$r = $request; unset($r['galleryTabs'], $r['deletedGalleryTabs'], $r['pages']['hero'], $r['deleted']['hero']);
+check(page_images_document(page_images_merge($row,$r,[]))['pages']['hero'] === $hero, 'older admin preserves hero');
+$r = $request; $r['pages']['hero'] = []; check($bad($r), 'hero missing not deleted');
+$r['deleted']['hero'] = array_column($hero, 'id');
+check(church_page_image_items(page_images_merge($row,$r,[])['content'],'hero') === [], 'hero explicit empty persists');
+
+foreach (CHURCH_GALLERY_TAGS as $group => $tag) {
+    $g = $request;
+    $g['pages'][$group] = [['id'=>'a','upload'=>true],['id'=>'b','upload'=>true]];
+    $one = page_images_merge($row,$g,['image_a'=>'/assets/images/upload/a.jpg','image_b'=>'/assets/images/upload/b.jpg']);
+    $g = page_images_document($one) + ['deletedGalleryTabs'=>[], 'notice'=>'Y','deleted'=>$request['deleted']];
+    $g['pages'][$group] = [['id'=>'b','upload'=>true],['id'=>'a']];
+    $two = page_images_merge($one,$g,['image_b'=>'/assets/images/upload/new.jpg']);
+    check(array_column(church_page_image_items($two['content'],$group),'image_url') === ['/assets/images/upload/new.jpg','/assets/images/upload/a.jpg'], 'gallery replace and reorder');
+    $g = page_images_document($two) + ['deletedGalleryTabs'=>[], 'notice'=>'Y','deleted'=>$request['deleted']];
+    $g['pages'][$group] = [];
+    $g['deleted'][$group] = ['a','b'];
+    $three = page_images_merge($two,$g,[]);
+    check(church_page_image_items($three['content'],$group) === [], 'gallery clear');
+    check(page_images_document($three)['pages']['hero'] === $hero,'gallery independent');
+}
+
+// Move a photo out of a tab, then delete the source tab and its remaining photo in one save.
+$newTab = 'g_' . str_repeat('f', 32);
+$edit = page_images_document($two);
+$edit['galleryTabs'] = [['id'=>$newTab, 'label'=>'새 사진']];
+$edit['deletedGalleryTabs'] = array_keys(CHURCH_GALLERY_TAGS);
+$edit['deleted'] = $request['deleted'] + [$newTab=>[]];
+$edit['deleted']['interior'] = ['b'];
+$edit['pages'][$newTab] = [['id'=>'a']];
+foreach ($edit['deletedGalleryTabs'] as $key) unset($edit['pages'][$key]);
+$edit['notice']='Y';
+foreach (['missingPhoto','missingTab','duplicate','doubleDelete'] as $case) {
+    $invalid = $edit;
+    if ($case === 'missingPhoto') $invalid['deleted']['interior'] = [];
+    if ($case === 'missingTab') array_pop($invalid['deletedGalleryTabs']);
+    if ($case === 'duplicate') $invalid['galleryTabs'][] = $invalid['galleryTabs'][0];
+    if ($case === 'doubleDelete') $invalid['deleted']['interior'][] = 'a';
+    $blocked = false;
+    try { page_images_merge($two,$invalid,[]); } catch (RuntimeException $e) { $blocked=true; }
+    check($blocked, 'gallery reject '.$case);
+}
+$moved = page_images_merge($two,$edit,[]);
+check(church_gallery_tabs($moved['content']) === $edit['galleryTabs'], 'custom gallery persisted');
+check(array_column(church_page_image_items($moved['content'],$newTab),'id') === ['a'], 'only moved photo remains');
+check(church_page_image_items($moved['content'],'interior') === [], 'removed tab hidden');
+$empty = page_images_document($moved);
+$empty['galleryTabs']=[];
+$empty['deletedGalleryTabs']=[$newTab];
+$empty['notice']='Y';
+$empty['deleted']=array_fill_keys(array_keys($empty['pages']),[]);
+$empty['deleted'][$newTab]=['a'];
+unset($empty['pages'][$newTab]);
+$cleared = page_images_merge($moved,$empty,[]);
+check(church_gallery_tabs($cleared['content'])===[], 'last tab deletion persists');

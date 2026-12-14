@@ -323,6 +323,55 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue((old / 'preview.mp4').exists())
         self.assertTrue((old_request / 'selection.json').exists())
 
+    def test_cross_project_youtube_clone_checks_video_and_restores_selected_captions(self):
+        original, cached = self.complete_source()
+        url = 'https://www.youtube.com/watch?v=abcd1234XYZ'
+        for path in (original / 'request.json', cached / 'manifest.json'):
+            self.write(path, dict(self.read(path), sourceType='youtube', youtubeUrl=url))
+        snapshot = self.read(cached / 'selection.snapshot.json')
+        snapshot['candidateId'] = snapshot['candidateOverrides'][0]['id'] = '2'
+        self.write(cached / 'selection.snapshot.json', snapshot)
+        self.write(original / 'selection.json', snapshot)
+        self.write(original / 'status.json', dict(id='old-job', status='completed', selection=snapshot))
+        data = dict(projectId='c' * 32, sourceType='youtube', cloneFromJobId='old-job', analysisBatch=1)
+        new = self.request('matching', youtubeUrl='https://youtu.be/abcd1234XYZ?t=60', **data)
+        with patch('ai_provider.request') as paid, patch('youtube_source.download') as download:
+            self.assertEqual(self.run_queue(), [])
+            local = self.jobs / 'matching'
+            self.assertEqual(self.read(new / 'status.json')['status'], 'awaiting_selection')
+            self.assertEqual(self.read(new / 'candidate-captions' / '2.json')['captions'],
+                             snapshot['candidateOverrides'][0]['captions'])
+            for name in ('source', 'transcript.source.json', 'chosen.json'):
+                self.assertEqual((local / name).read_bytes(), (cached / name).read_bytes())
+                self.assertNotEqual((local / name).stat().st_ino, (cached / name).stat().st_ino)
+            bad = self.request('mismatch', youtubeUrl='https://youtu.be/abcd1234XYz', **data)
+            self.assertTrue(self.run_queue())
+            self.assertEqual(self.read(bad / 'status.json')['status'], 'failed')
+            self.assertFalse((self.jobs / 'mismatch').exists())
+            self.assertFalse((bad / 'candidate-captions').exists())
+        paid.assert_not_called()
+        download.assert_not_called()
+
+    def test_clone_reflink_and_unsupported_fallback_are_isolated(self):
+        _, old = self.complete_source()
+        def emulate(out, command, incoming):
+            os.write(out, os.read(incoming, 1024))
+        def unsupported(out, command, incoming):
+            os.write(out, b'partial' * 100)
+            raise OSError('unsupported')
+        for job, ioctl in [('reflink', emulate), ('fallback', unsupported)]:
+            self.request(job, cloneFromJobId='old-job', projectId='c' * 32)
+            with patch('project_lifecycle.sys.platform', 'linux'), patch('fcntl.ioctl', side_effect=ioctl) as clone:
+                self.assertEqual(self.run_queue(), [])
+            self.assertEqual(clone.call_count, 4)
+            for name in ('source', 'preview-1.mp4', 'preview-2.mp4', 'preview-3.mp4'):
+                target = self.jobs / job / name
+                expected = (old / name).read_bytes()
+                self.assertEqual(target.read_bytes(), expected)
+                self.assertEqual(target.stat().st_nlink, 1)
+                target.write_bytes(b'edited')
+                self.assertEqual((old / name).read_bytes(), expected)
+
     def test_clone_restores_two_batches_without_render_download_or_paid_calls(self):
         completed_request, completed = self.complete_source()
         pending_request = self.request('pending-batch', analysisBatch=1)
@@ -387,6 +436,7 @@ class LifecycleTests(unittest.TestCase):
         transcript = self.read(old / 'transcript.source.json')
         (old / 'transcript.source.json').unlink()
         self.write(old / 'transcript-000.json', {'segments': transcript})
+        (old / 'preview-1.mp4').write_bytes(b'obsolete preview')
         new = self.request('new-job', cloneFromJobId='old-job')
         calls = []
         def render_cached(manifest, output, progress):
@@ -395,6 +445,7 @@ class LifecycleTests(unittest.TestCase):
         def runner(identity, mode, update):
             calls.append(mode)
             self.assertEqual(mode, 'regenerate')
+            self.assertFalse((self.jobs / identity / 'preview-1.mp4').exists())
             with patch('candidate_pipeline.render', side_effect=render_cached):
                 execute(self.jobs / identity, mode)
             update()
@@ -458,7 +509,7 @@ class LifecycleTests(unittest.TestCase):
     def test_clone_missing_source_never_falls_back_to_download_or_paid_api(self):
         _, old = self.complete_source()
         (old / 'source').unlink()
-        new = self.request('new-job', cloneFromJobId='old-job', sourceType='youtube', youtubeUrl='not used')
+        new = self.request('new-job', cloneFromJobId='old-job')
         with patch('ai_provider.request') as paid, patch('youtube_source.download') as download:
             self.assertTrue(self.run_queue())
         paid.assert_not_called()

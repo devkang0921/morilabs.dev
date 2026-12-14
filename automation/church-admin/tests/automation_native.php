@@ -152,7 +152,10 @@ foreach (['full','shorts','automation'] as $role) {
         [$exit,$out,$err] = subprocess($code);
         $expected = $action === 'list' || ($action === 'video' && $role === 'automation') ? 200 : 403;
         check($exit === 0 && $err === '' && str_contains($out,'|STATUS='.$expected), 'auto review '.$role.' '.$action.' '.$err.$out);
-        if ($action === 'list') check(str_contains($out,'job_123') && !str_contains($out,'AUTOMATION_PRIVATE_TITLE'), 'manual history excludes automatic outputs');
+        if ($action === 'list') {
+            check(str_contains($out, 'job_123') && str_contains($out, 'AUTOMATION_PRIVATE_TITLE') === ($role === 'automation'),
+                'combined history restricts automatic outputs to automation role: '.$role);
+        }
         if ($role === 'automation' && $action === 'video') check(str_contains($out,'automatic-video'), 'automation authenticated review bytes');
     }
 }

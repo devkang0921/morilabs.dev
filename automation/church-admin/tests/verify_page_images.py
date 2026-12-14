@@ -27,7 +27,8 @@ with tempfile.TemporaryDirectory(prefix='page-images-check-', dir=ROOT) as direc
     admin = (temp / 'dist/admin.php').read_text()
     ajax = (temp / 'dist/DKEngine/ajax.php').read_text()
     assert 'basename($path)' not in ajax and 'page_images_endpoint($db)' in ajax
-    assert admin.count('data-page-images=') == 4
+    for key in ('hero','news','prayer','mercy','popup','worship','activity','interior'):
+        assert admin.count(f'data-page-images="{key}"') == 1
     assert "$('.submit').click" not in admin
     environment = dict(os.environ)
     environment.pop('NODE_OPTIONS', None)
@@ -41,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='page-images-check-', dir=ROOT) as direc
         path.write_text(source)
         subprocess.run(['node', '--check', str(path)], env=environment, check=True)
     sources = {name: (temp / 'dist/DKEngine' / name).read_text()
-               for name in ['admin-auth.php', 'admin-page-images.php', 'ajax.php']}
+               for name in ['admin-auth.php', 'admin-page-images.php', 'page-images-public.php', 'ajax.php']}
     sources['_memory_fs.php'] = (ROOT / 'tests/memory_fs.php').read_text()
     native = (ROOT / 'tests/admin_native.php').read_text()
     subprocess_helper = native[native.index('function subprocess('):native.index('foreach ([', native.index('function subprocess('))]

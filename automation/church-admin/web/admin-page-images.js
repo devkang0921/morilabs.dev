@@ -1,7 +1,9 @@
 (() => {
     'use strict';
-    const pages = ['news', 'prayer', 'mercy', 'popup'];
-    const titles = {news: '소식 및 설교노트', prayer: '중보기도 시간표', mercy: '긍휼사역 갤러리', popup: '메인 팝업 관리'};
+    const fixedPages = ['hero', 'news', 'prayer', 'mercy', 'popup'];
+    let gallery = {};
+    let activeTab = null;
+    const titles = {hero: '메인 상단 사진', news: '소식 및 설교노트', prayer: '중보기도 시간표', mercy: '긍휼사역 갤러리', popup: '메인 팝업 관리'};
     let documentState = null;
     let original = null;
     let busy = false;
@@ -51,13 +53,135 @@
         };
         input.click();
     }
+    function forgetUpload(id) {
+        files.delete(id);
+        if (previews.has(id)) URL.revokeObjectURL(previews.get(id));
+        previews.delete(id);
+    }
+    function galleryDialog(title, field, action, apply) {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'gallery-dialog';
+        const form = document.createElement('form');
+        const label = document.createElement('label');
+        label.textContent = title;
+        label.htmlFor = field.id = 'gallery-dialog-field';
+        field.className = 'form-control';
+        field.required = true;
+        const submit = button(action, null, 'btn btn-primary btn-sm');
+        submit.type = 'submit';
+        form.append(label, field, button('취소', () => dialog.close()), submit);
+        form.onsubmit = event => {
+            event.preventDefault();
+            const error = apply(field.value.trim());
+            if (error) {
+                field.setCustomValidity(error);
+                field.reportValidity();
+            } else dialog.close();
+        };
+        field.oninput = () => field.setCustomValidity('');
+        dialog.onclose = () => dialog.remove();
+        dialog.append(form);
+        document.body.append(dialog);
+        dialog.showModal();
+    }
+    function addTab() {
+        const input = document.createElement('input');
+        input.placeholder = '탭 이름 (최대 30자)';
+        galleryDialog('새 갤러리 탭 이름', input, '추가', label => {
+            if (!label || [...label].length > 30 || /[\x00-\x1f\x7f]/.test(label)) return '탭 이름을 1~30자로 입력하세요.';
+            if (Object.values(gallery).includes(label)) return '이미 사용 중인 이름입니다.';
+            const id = 'g_' + crypto.randomUUID().replaceAll('-', '');
+            documentState.galleryTabs.push({id, label});
+            documentState.pages[id] = [];
+            activeTab = id;
+            changed(); hydrateGallery();
+        });
+    }
+    function removeTab(page) {
+        const items = documentState.pages[page];
+        if (!confirm(`‘${gallery[page]}’ 탭과 사진 ${items.length}장을 삭제하시겠습니까?\n저장하면 갤러리에서 삭제되며 복구할 수 없습니다. 공유 원본 파일은 유지됩니다.`)) return;
+        items.forEach(item => forgetUpload(item.id));
+        documentState.galleryTabs = documentState.galleryTabs.filter(tab => tab.id !== page);
+        delete documentState.pages[page];
+        changed(); hydrateGallery();
+    }
+    function movePhoto(page, index) {
+        const select = document.createElement('select');
+        for (const {id, label} of documentState.galleryTabs) {
+            if (id !== page) select.add(new Option(label, id));
+        }
+        galleryDialog(`${gallery[page]} · ${index + 1}번 사진을 이동할 탭`, select, '이동', destination => {
+            const list = documentState.pages[destination];
+            if (list.length >= 500) return '탭당 최대 500장까지 등록할 수 있습니다.';
+            list.push(documentState.pages[page].splice(index, 1)[0]);
+            changed(); render(page); render(destination);
+            status.textContent = `‘${gallery[destination]}’ 탭으로 이동했습니다. 변경사항을 저장해 주세요.`;
+        });
+    }
+    function hydrateGallery() {
+        const tabs = documentState.galleryTabs;
+        gallery = Object.fromEntries(tabs.map(({id, label}) => [id, label]));
+        if (!Object.hasOwn(gallery, activeTab)) activeTab = tabs[0]?.id;
+        const group = document.querySelector('#gallery .gallery-groups');
+        if (!group) return;
+        for (const host of document.querySelectorAll('#gallery [data-page-images]')) {
+            const grid = host.querySelector('.page-images-grid');
+            if (grid && window.Sortable) Sortable.get(grid)?.destroy();
+            host.remove();
+        }
+        group.replaceChildren();
+        let previous = group;
+        for (const {id, label} of tabs) {
+            const host = document.createElement('div');
+            host.dataset.pageImages = id;
+            previous.after(host);
+            previous = host;
+            const tab = button(label, () => { activeTab = id; updateGallery(); }, 'btn btn-sm');
+            tab.dataset.group = id;
+            group.append(tab);
+        }
+        group.append(button('+ 탭 추가', addTab, 'btn btn-sm gallery-add'));
+        if (!tabs.length) {
+            const empty = document.createElement('p');
+            empty.className = 'page-images-empty';
+            empty.textContent = '갤러리 탭이 없습니다. 탭을 추가한 뒤 사진을 등록하세요.';
+            group.append(empty);
+        }
+        updateGallery();
+        tabs.forEach(({id}) => render(id));
+    }
+    function updateGallery() {
+        document.querySelectorAll('#gallery [data-page-images]').forEach(host => {
+            host.hidden = host.dataset.pageImages !== activeTab;
+        });
+        document.querySelectorAll('#gallery .gallery-groups [data-group]').forEach(tab => {
+            tab.setAttribute('aria-pressed', String(tab.dataset.group === activeTab));
+        });
+    }
     function render(page) {
+        const isGallery = Object.hasOwn(gallery, page);
+        const sortable = page === 'hero' || isGallery;
+        const title = isGallery ? gallery[page] : titles[page];
         const host = document.querySelector(`[data-page-images="${page}"]`);
+        if (!host) return;
+        const oldGrid = host.querySelector('.page-images-grid');
+        if (oldGrid && window.Sortable) Sortable.get(oldGrid)?.destroy();
         host.replaceChildren();
         const toolbar = document.createElement('div'); toolbar.className = 'page-images-toolbar';
-        const heading = document.createElement('h5'); heading.textContent = `${titles[page]} · ${documentState.pages[page].length}개`;
+        const heading = document.createElement('h5'); heading.textContent = `${title} · ${documentState.pages[page].length}개`;
         toolbar.append(heading, button('+ 이미지 추가', () => pick(page), 'btn btn-primary btn-sm'));
+        if (isGallery) {
+            const tab = document.querySelector(`#gallery [data-group="${page}"]`);
+            tab.textContent = `${title} · ${documentState.pages[page].length}`;
+            toolbar.append(button('탭 삭제', () => removeTab(page), 'btn btn-outline-danger btn-sm'));
+        }
         host.append(toolbar);
+        if (sortable) {
+            const hint = document.createElement('p');
+            hint.className = 'hero-sort-help';
+            hint.textContent = '사진을 끌어 순서를 바꾼 뒤 변경사항을 저장하세요. 첫 번째 사진부터 표시됩니다.';
+            host.append(hint);
+        }
         if (page === 'popup') {
             const label = document.createElement('label'); label.className = 'page-images-global';
             const toggle = document.createElement('input'); toggle.type = 'checkbox'; toggle.checked = documentState.notice === 'Y';
@@ -72,18 +196,24 @@
         }
         documentState.pages[page].forEach((item, index) => {
             const card = document.createElement('article'); card.className = 'page-image-card'; card.dataset.imageId = item.id;
-            const image = document.createElement('img'); image.alt = `${titles[page]} ${index + 1}`;
+            const image = document.createElement('img'); image.alt = `${title} ${index + 1}`;
             const src = previews.get(item.id) || safePreview(item.image_url);
+            if (sortable) { image.loading = 'lazy'; image.draggable = false; }
             if (src) image.src = src;
             image.onerror = () => { image.removeAttribute('src'); image.alt = '이미지 미리보기를 불러올 수 없습니다 (기존 경로 유지)'; };
             card.append(image);
             const body = document.createElement('div'); body.className = 'page-image-body';
             const number = document.createElement('strong'); number.textContent = `이미지 ${index + 1}`; body.append(number);
             const actions = document.createElement('div'); actions.className = 'page-image-actions';
+            if (isGallery) {
+                const transfer = button('이동', () => movePhoto(page, index));
+                transfer.disabled = documentState.galleryTabs.length < 2;
+                transfer.title = transfer.disabled ? '먼저 다른 탭을 추가하세요.' : '다른 탭으로 이동';
+                actions.append(transfer);
+            }
             actions.append(button('교체', () => pick(page, item)), button('삭제', () => {
                 if (!confirm('이 이미지를 목록에서 삭제하시겠습니까? 저장 후 반영되며 원본 파일은 삭제하지 않습니다.')) return;
-                documentState.pages[page].splice(index, 1); files.delete(item.id);
-                if (previews.has(item.id)) URL.revokeObjectURL(previews.get(item.id)); previews.delete(item.id);
+                documentState.pages[page].splice(index, 1); forgetUpload(item.id);
                 changed(); render(page);
             }, 'btn btn-outline-danger btn-sm'));
             const move = delta => {
@@ -92,7 +222,29 @@
             };
             const up = button('앞으로', () => move(-1)); up.disabled = index === 0;
             const down = button('뒤로', () => move(1)); down.disabled = index === documentState.pages[page].length - 1;
-            actions.append(up, down); body.append(actions);
+            if (sortable) {
+                number.textContent = page === 'hero' && index === 0 ? '01 · 첫 화면' : String(index + 1).padStart(2, '0');
+                const handle = button('⠿ 순서 이동', null, 'hero-sort-handle');
+                handle.title = '드래그 또는 방향키로 순서 이동';
+                handle.setAttribute('aria-label', `${index + 1}번 사진 순서 이동`);
+                handle.onkeydown = event => {
+                    const delta = {ArrowLeft:-1, ArrowUp:-1, ArrowRight:1, ArrowDown:1}[event.key];
+                    if (!delta) return;
+                    event.preventDefault();
+                    if (!documentState.pages[page][index + delta]) return;
+                    move(delta);
+                    host.querySelectorAll('.hero-sort-handle')[index + delta].focus();
+                };
+                body.prepend(handle);
+                if (src) {
+                    const download = document.createElement('a');
+                    download.className = 'btn btn-outline-primary btn-sm';
+                    download.href = src; download.download = files.get(item.id)?.name || '';
+                    download.textContent = '다운로드'; actions.prepend(download);
+                }
+            }
+            if (!sortable || !window.Sortable) actions.append(up, down);
+            body.append(actions);
             if (page === 'popup') {
                 const label = document.createElement('label'); const check = document.createElement('input');
                 check.type = 'checkbox'; check.checked = item.use === 'Y';
@@ -106,6 +258,19 @@
             }
             card.append(body); grid.append(card);
         });
+        if (sortable && window.Sortable) {
+            Sortable.create(grid, {
+                draggable: '.page-image-card', handle: '.hero-sort-handle, img',
+                animation: 180, ghostClass: 'hero-sort-ghost', chosenClass: 'hero-sort-chosen',
+                delay: 160, delayOnTouchOnly: true, touchStartThreshold: 5,
+                onEnd({oldIndex, newIndex}) {
+                    if (oldIndex === newIndex || newIndex == null) return;
+                    const list = documentState.pages[page];
+                    list.splice(newIndex, 0, list.splice(oldIndex, 1)[0]);
+                    changed(); render(page);
+                }
+            });
+        }
     }
     async function request(form) {
         const response = await fetch('/DKEngine/ajax.php', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF-Token': window.adminCsrf}, body: form});
@@ -115,32 +280,46 @@
         return result;
     }
     function accept(result) {
-        documentState = {...result.document, notice: result.notice};
+        documentState = {
+            galleryTabs: [{id: 'worship', label: '예배'}, {id: 'activity', label: '활동'}, {id: 'interior', label: '교회내부'}],
+            ...result.document, notice: result.notice
+        };
         original = structuredClone(documentState);
         if (result.max_uploads > 0) maxUploads = result.max_uploads;
         previews.forEach(url => URL.revokeObjectURL(url)); previews.clear(); files.clear(); dirty = false;
-        pages.forEach(render);
+        fixedPages.forEach(render);
+        hydrateGallery();
     }
     async function save() {
         if (busy || !documentState) return;
         busy = true; document.querySelectorAll('.submit').forEach(el => { el.disabled = true; });
-        document.querySelectorAll('[data-page-images]').forEach(el => { el.inert = true; });
+        document.querySelectorAll('[data-page-images], #gallery .gallery-groups').forEach(el => { el.inert = true; });
         status.textContent = '저장 중…';
         try {
-            const payload = {version: 1, revision: documentState.revision, notice: documentState.notice, pages: {}, deleted: {}};
-            pages.forEach(page => {
-                payload.pages[page] = documentState.pages[page].map(({id, use, start_date, end_date}) => page === 'popup'
-                    ? {id, use, start_date, end_date, upload: files.has(id)} : {id, upload: files.has(id)});
-                const ids = new Set(payload.pages[page].map(item => item.id));
-                payload.deleted[page] = original.pages[page].filter(item => !ids.has(item.id)).map(item => item.id);
-            });
+            const payload = {
+                version: 1, revision: documentState.revision, notice: documentState.notice,
+                galleryTabs: documentState.galleryTabs, pages: {}, deleted: {},
+                deletedGalleryTabs: original.galleryTabs.map(tab => tab.id).filter(id => !Object.hasOwn(gallery, id))
+            };
+            const retained = new Set();
+            const pages = [...fixedPages, ...Object.keys(gallery)];
+            for (const page of pages) {
+                payload.pages[page] = documentState.pages[page].map(({id, use, start_date, end_date}) => {
+                    retained.add(id);
+                    return page === 'popup' ? {id, use, start_date, end_date, upload: files.has(id)} : {id, upload: files.has(id)};
+                });
+            }
+            // A photo moved then deleted is still owned by its original tab until save.
+            for (const page of [...pages, ...payload.deletedGalleryTabs]) {
+                payload.deleted[page] = (original.pages[page] || []).map(item => item.id).filter(id => !retained.has(id));
+            }
             const form = new FormData(); form.set('action', 'page_images_save'); form.set('document', JSON.stringify(payload));
             files.forEach((file, id) => form.append('image_' + id, file));
             accept(await request(form)); status.textContent = '저장되었습니다.';
         } catch (error) { status.textContent = error.message; alert(error.message); }
         finally {
             busy = false; document.querySelectorAll('.submit').forEach(el => { el.disabled = false; });
-            document.querySelectorAll('[data-page-images]').forEach(el => { el.inert = false; });
+            document.querySelectorAll('[data-page-images], #gallery .gallery-groups').forEach(el => { el.inert = false; });
         }
     }
     window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });

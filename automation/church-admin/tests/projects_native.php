@@ -206,8 +206,8 @@ $multi[$migratedDraftPath.'/history/'.$secondId.'.json'] = ['mode'=>0100600,'dat
 [$out, $multiCloned, $multiResult, $multiSession] = $runLifecycle($multi, $reedit);
 check(str_contains($out, '|STATUS=202') && count($multiResult['draft']['jobIds']) === 2, 'reedit clones every original analysis, not just the completed selection');
 $history = $multiResult['draft']['analysisHistory'];
-check($multiResult['draft']['analysisUsed'] === 2 && $multiResult['draft']['aiDesignUsed'] === 0
-    && array_column($history, 'batch') === [1,2], 'imported analysis count and batch order persist independently of new AI design budget');
+check($multiResult['draft']['analysisUsed'] === 0 && $multiResult['draft']['aiDesignUsed'] === 0
+    && array_column($history, 'batch') === [1,2], 'imported rounds preserve order without spending either budget');
 foreach ($history as $index => $entry) {
     $request = json_decode($multiCloned['fixture://queue/'.$entry['id'].'/request.json']['data'], true);
     check($request['cloneFromJobId'] === [$secondId,$jobId][$index] && !isset($request['requestPhase'])
@@ -296,3 +296,39 @@ $capacity[$oldestPath]['data'] = json_encode(array_merge(json_decode($capacity[$
 [$out, $queuedPrune] = $runLifecycle($capacity, ['action'=>'newProject','csrf'=>'abc']);
 check(isset($queuedPrune[$jobPath.'/delete-request.json']), 'overflow job cleanup uses persistent worker marker');
 check($queuedPrune[$jobPath.'/preview-1.mp4'] === $capacity[$jobPath.'/preview-1.mp4'], 'overflow PHP does not unlink worker media');
+
+// Same video, different titles and URL formats. A derivative is not a third round.
+$videoFixture = $saved;
+$videoPost = array_merge($save, ['step'=>'3','restoreVideo'=>'1','youtubeUrl'=>'https://youtu.be/abcdefghijk?t=12']);
+$videoSources = [];
+foreach (['1','2','3','4','5','6'] as $digit) {
+    $vid = str_repeat($digit,32);
+    $dir = 'fixture://queue/'.$vid;
+    $videoSources[] = $vid;
+    $manifest = ['id'=>$vid,'phase'=>'analyze','owner'=>$digit==='5' ? 'private' : $owner,
+        'sourceType'=>'youtube','title'=>$digit==='4' ? $videoPost['title'] : '기존 제목',
+        'youtubeUrl'=>'https://www.youtube.com/watch?v='.($digit==='4' ? 'Abcdefghijk' : 'abcdefghijk')];
+    if ($digit==='3') $manifest['cloneFromJobId'] = $videoSources[0];
+    $videoFixture[$dir] = ['mode'=>0040700];
+    $videoFixture[$dir.'/request.json'] = ['mode'=>0100600,'data'=>json_encode($manifest)];
+    $videoFixture[$dir.'/status.json'] = ['mode'=>0100600,'data'=>json_encode(['status'=>'awaiting_selection','candidates'=>$candidates])];
+    if ($digit==='6') $videoFixture[$dir.'/delete-request.json'] = ['mode'=>0100600,'data'=>'{}'];
+    foreach (['1','2','3'] as $number) $videoFixture[$dir.'/preview-'.$number.'.mp4'] = ['mode'=>0100600,'data'=>'preview'];
+}
+[$out,$restored,$videoResult,$videoSession] = $runLifecycle($videoFixture,$videoPost);
+$videoDraft = $videoResult['draft'];
+check(array_column($videoDraft['analysisHistory'],'cloneFromJobId') === array_slice($videoSources,0,2)
+    && $videoDraft['title']===$videoPost['title'] && $videoDraft['analysisUsed']===0,'canonical video only, two distinct free rounds, no overwritten title');
+[$out,,$queuedList] = $runLifecycle($restored,[],true,'full',$videoSession);
+check(count($queuedList['currentJob']['restorePreview']['candidates'])===3 && $queuedList['currentJob']['candidates']===[], 'queued preview never becomes editable clone data');
+[$out,$again,$resumed] = $runLifecycle($restored,['action'=>'openProject','csrf'=>'abc','projectId'=>$videoDraft['projectId']]);
+check($resumed['draft']['analysisHistory']===$videoDraft['analysisHistory'] && $resumed['draft']['id']===$videoDraft['id'],'resume does not reimport or switch rounds');
+[$out,$removed] = $runLifecycle($again,['action'=>'deleteProject','csrf'=>'abc','projectId'=>$videoDraft['projectId'],'projectRevision'=>(string)$resumed['draft']['projectRevision']]);
+check(isset($removed['fixture://queue/'.$videoDraft['id'].'/delete-request.json']) && !isset($removed['fixture://queue/'.$videoSources[1].'/delete-request.json']), 'deletion affects only this project cache: '.explode('|NODES=', $out)[0].' '.json_encode(array_values(preg_grep('/delete-request/',array_keys($removed)))));
+
+[$out,,$manualOnly] = $runLifecycle($autoFixture,$videoPost);
+check(empty($manualOnly['draft']['id']), 'manual role cannot discover private automation exports');
+[$out,$autoCache,$autoMatch] = $runLifecycle($autoFixture,$videoPost,true,'automation');
+$autoCacheRequest = json_decode($autoCache['fixture://queue/'.$autoMatch['draft']['id'].'/request.json']['data'],true);
+check($autoCacheRequest['cloneFromAutomation'] && $autoCacheRequest['analysisBatch']===1
+    && !$autoCacheRequest['autoUploadYoutube'] && !isset($autoCacheRequest['requestPhase']), 'automation URL cache match is clone only');

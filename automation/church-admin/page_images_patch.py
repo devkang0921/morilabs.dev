@@ -30,7 +30,32 @@ def patch_admin(admin):
     admin = admin[:start] + '\t\t// Page image saving is owned by admin-page-images.js.\n' + admin[end:]
     admin = admin.replace('</head>', '<link rel="stylesheet" href="/DKEngine/admin-page-images.css">\n</head>', 1)
     admin = admin.replace('</body>', '<script src="/DKEngine/admin-page-images.js"></script>\n</body>', 1)
-    return admin
+    return style_admin_tabs(add_gallery_tab(add_hero_tab(admin)))
+
+
+def style_admin_tabs(admin):
+    icons = {
+        'stats': 'bar-chart-line', 'news': 'newspaper', 'prayer': 'heart',
+        'popup': 'window-stack', 'mercy': 'heart-fill', 'hero': 'image',
+        'gallery': 'images', 'shorts': 'film',
+    }
+    start = admin.index('<ul class="nav nav-tabs" id="adminTabs"')
+    end = admin.index('</ul>', start)
+    nav = admin[start:end]
+    items = re.findall(r'<li class="nav-item" role="presentation">.*?</li>', nav, re.S)
+    if len(items) != len(icons):
+        raise ValueError('Unexpected administrator tab count')
+    ordered = []
+    for key, icon in icons.items():
+        matches = [item for item in items if f'id="{key}-tab"' in item]
+        if len(matches) != 1 or 'role="tab">' not in matches[0] or '<i ' in matches[0]:
+            raise ValueError(f'Unexpected administrator tab: {key}')
+        button = matches[0].replace('class="nav-link', 'class="nav-link px-2 px-xl-3', 1)
+        ordered.append(button.replace('role="tab">',
+            f'role="tab"><i class="bi bi-{icon} me-2" aria-hidden="true"></i>', 1))
+    it = iter(ordered)
+    nav = re.sub(r'<li class="nav-item" role="presentation">.*?</li>', lambda _: next(it), nav, flags=re.S)
+    return admin[:start] + nav + admin[end:]
 
 
 def patch_ajax(ajax):
@@ -56,3 +81,37 @@ def patch_ajax(ajax):
             break;
 """ + ajax[end:]
     return ajax
+
+
+def add_hero_tab(admin):
+    tab = '<button class="nav-link" id="news-tab"'
+    pane = '<div class="tab-pane fade" id="news" role="tabpanel">'
+    script = '<script src="/DKEngine/admin-page-images.js"></script>'
+    if any(admin.count(anchor) != 1 for anchor in (tab, pane, script)) or 'id="hero-tab"' in admin:
+        raise ValueError('Unexpected image admin anchors')
+    return (admin.replace(tab, '<button class="nav-link" id="hero-tab" data-bs-toggle="tab" '
+                          'data-bs-target="#hero" type="button" role="tab">메인 상단 사진</button></li>\n'
+                          '<li class="nav-item" role="presentation">' + tab)
+            .replace(pane, '<div class="tab-pane fade" id="hero" role="tabpanel" aria-labelledby="hero-tab">'
+                           '<div class="content-card" data-page-images="hero">사진을 불러오는 중…</div></div>\n' + pane)
+            .replace(script, '<script src="/DKEngine/Sortable.js"></script>\n'
+                             '<script src="/DKEngine/admin-page-images.js?v=hero1"></script>')
+            .replace('admin-page-images.css"', 'admin-page-images.css?v=hero1"'))
+
+
+def add_gallery_tab(admin):
+    tab = '<button class="nav-link" id="news-tab"'
+    pane = '<div class="tab-pane fade" id="news" role="tabpanel">'
+    if any(admin.count(anchor) != 1 for anchor in (tab, pane)) or 'id="gallery-tab"' in admin:
+        raise ValueError('Unexpected gallery admin anchors')
+    gallery = '''<div class="tab-pane fade" id="gallery" role="tabpanel" aria-labelledby="gallery-tab">
+<div class="content-card">
+<div class="gallery-groups" role="group" aria-label="갤러리 분류"></div>
+<div data-page-images="worship"></div>
+<div data-page-images="activity" hidden></div>
+<div data-page-images="interior" hidden></div>
+</div></div>'''
+    return (admin.replace(tab, '<button class="nav-link" id="gallery-tab" data-bs-toggle="tab" '
+                          'data-bs-target="#gallery" type="button" role="tab">갤러리 사진</button></li>\n'
+                          '<li class="nav-item" role="presentation">' + tab)
+            .replace(pane, gallery + '\n' + pane).replace('?v=hero1"', '?v=gallery-tabs2"'))
