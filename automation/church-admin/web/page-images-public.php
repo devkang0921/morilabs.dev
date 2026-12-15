@@ -11,7 +11,9 @@ function church_validate_gallery_tabs($tabs): ?array
     if (!is_array($tabs) || array_values($tabs) !== $tabs) return null;
     $labels = $result = [];
     foreach ($tabs as $tab) {
-        if (!is_array($tab) || count($tab) !== 2 || !is_string($tab['id'] ?? null)
+        if (!is_array($tab) || array_diff_key($tab, ['id'=>true, 'label'=>true, 'hidden'=>true])
+            || (array_key_exists('hidden', $tab) && !is_bool($tab['hidden']))
+            || !is_string($tab['id'] ?? null)
             || !is_string($tab['label'] ?? null)) return null;
         $id = $tab['id'];
         $label = preg_replace('/^[\s\x{FEFF}]+|[\s\x{FEFF}]+$/u', '', $tab['label']);
@@ -19,6 +21,7 @@ function church_validate_gallery_tabs($tabs): ?array
             || $label === null || !preg_match('/^[^\x00-\x1f\x7f]{1,30}$/uD', $label)
             || isset($result[$id]) || isset($labels[$label])) return null;
         $result[$id] = ['id'=>$id, 'label'=>$label];
+        if ($tab['hidden'] ?? false) $result[$id]['hidden'] = true;
         $labels[$label] = true;
     }
     return array_values($result);
@@ -29,7 +32,8 @@ function church_gallery_tabs($content): array
     if (is_string($content)) $content = json_decode($content, true);
     $doc = $content['page_images'] ?? null;
     if (!is_array($doc) || !array_key_exists('galleryTabs', $doc)) return CHURCH_DEFAULT_GALLERY_TABS;
-    return church_validate_gallery_tabs($doc['galleryTabs']) ?? [];
+    $tabs = church_validate_gallery_tabs($doc['galleryTabs']) ?? [];
+    return array_values(array_filter($tabs, static fn($tab) => empty($tab['hidden'])));
 }
 
 function church_gallery_defaults(string $page): array

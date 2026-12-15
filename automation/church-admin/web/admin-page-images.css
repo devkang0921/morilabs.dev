@@ -43,6 +43,12 @@
 :is(#hero, #gallery) .hero-sort-ghost { opacity: .38; }
 
 .gallery-groups { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:22px; }
+.gallery-tab-list { display:flex; gap:6px; max-width:100%; overflow-x:auto; }
+.gallery-tab-list:empty { display:none; }
+#gallery .gallery-tab-list .btn { flex:none; cursor:grab; }
+#gallery .gallery-tab-list .btn:active { cursor:grabbing; }
+#gallery .gallery-groups .gallery-shift { padding:0; width:38px; min-height:38px; font-size:19px; }
+#gallery .gallery-shift:disabled { opacity:.4; }
 .gallery-groups .btn { padding:8px 14px; font-weight:600; background:#f1f5f9; color:#475569; border-radius:8px; }
 .gallery-groups .btn[aria-pressed="true"] { background:#145ed2; color:white; }
 #gallery .page-image-card > img { aspect-ratio:4/3; object-position:center; }
@@ -58,3 +64,19 @@
 .gallery-dialog label { width:100%; font-weight:700; overflow-wrap:anywhere; }
 .gallery-dialog .form-control { width:100%; margin-bottom:10px; }
 .gallery-dialog .btn { padding:7px 18px; }
+.gallery-tab-pair { display:flex; flex:none; align-items:stretch; }
+#gallery .gallery-tab-pair .btn { border-radius:8px 0 0 8px; padding-right:10px; }
+.gallery-gear { border:0; border-left:1px solid #0001; border-radius:0 8px 8px 0; color:#475569; background:#f1f5f9; width:36px; font:20px/1 system-ui; }
+[aria-pressed="true"] + .gallery-gear { color:#fff; background:#145ed2; border-color:#fff4; }
+.gallery-gear:hover { filter:brightness(.92); }
+.gallery-hidden::after { content:'숨김'; font-size:11px; border:1px solid currentColor; border-radius:5px; margin-left:6px; padding:1px 4px; }
+.gallery-settings h2 { font-size:19px; font-weight:700; overflow-wrap:anywhere; margin:0 0 24px; }
+.gallery-settings label { display:flex; align-items:center; justify-content:space-between; cursor:pointer; }
+.gallery-settings input { appearance:none; width:44px; height:25px; background:#94a3b8; border-radius:20px; padding:3px; cursor:pointer; }
+.gallery-settings input:checked { background:#145ed2; }
+.gallery-settings input::before { content:''; display:block; background:white; width:19px; height:19px; border-radius:50%; transition:transform .15s; }
+.gallery-settings input:checked::before { transform:translateX(19px); }
+.gallery-settings p { margin:10px 0 20px; color:#52647b; font-size:13px; word-break:keep-all; }
+.gallery-settings-actions { display:flex; gap:8px; padding-top:16px; border-top:1px solid #e2e8f0; }
+.gallery-settings-actions button:first-child { margin-right:auto; }
+.gallery-settings-actions .btn { padding:8px 12px; }

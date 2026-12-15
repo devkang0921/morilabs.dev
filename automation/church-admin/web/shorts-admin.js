@@ -15,11 +15,12 @@
     }
     if (document.readyState === 'complete') restoreAdminTab();
     else window.addEventListener('load', restoreAdminTab, {once: true});
-    const subTabNames = window.adminAutomation === true ? ['create', 'completed', 'automation'] : ['create', 'completed'];
+    const subTabNames = window.adminAutomation === true ? ['create', 'completed', 'archive', 'automation'] : ['create', 'completed'];
     const subTabs = subTabNames.map(name => ({
         button: document.getElementById(`shorts-${name}-tab`),
         panel: document.getElementById(`shorts-${name}-panel`)
     }));
+    const archiveTab = window.adminAutomation === true ? initArchive() : null;
     function selectSubTab(index) {
         stopSequence();
         tabStorage.set('church-shorts-subtab', subTabNames[index]);
@@ -28,6 +29,7 @@
             button.tabIndex = current === index ? 0 : -1;
             panel.hidden = current !== index;
         });
+        archiveTab?.(subTabNames[index] === 'archive');
     }
     if (subTabs.every(tab => tab.button && tab.panel)) {
         selectSubTab(Math.max(0, subTabNames.indexOf(tabStorage.get('church-shorts-subtab'))));
@@ -42,6 +44,104 @@
                 subTabs[next].button.focus();
             });
         });
+    }
+    function initArchive() {
+        const panel = document.getElementById('shorts-archive-panel');
+        if (!panel) return null;
+        const get = id => document.getElementById('sa-' + id);
+        const rows = get('list'), message = get('message'), link = get('link');
+        const copy = get('copy'), open = get('open'), reload = get('refresh');
+        let active;
+        function closePlayer() {
+            if (!active) return;
+            active.video.pause();
+            active.container.remove();
+            active.button.textContent = '영상 보기';
+            active.button.setAttribute('aria-expanded', 'false');
+            active = null;
+        }
+        function row(item, index) {
+            const card = document.createElement('article');
+            const info = document.createElement('div');
+            if (!index) {
+                const badge = document.createElement('small');
+                badge.textContent = '최신';
+                info.append(badge);
+            }
+            const title = document.createElement('strong');
+            title.textContent = item.title;
+            const meta = document.createElement('p');
+            meta.textContent = `${item.date} · MP4 · ${item.size} MB`;
+            info.append(title, meta);
+            const url = '/DKEngine/' + item.url;
+            const actions = document.createElement('div');
+            actions.className = 'sa-actions';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'shorts-button';
+            button.textContent = '영상 보기';
+            button.setAttribute('aria-expanded', 'false');
+            button.onclick = () => {
+                const same = active?.button === button;
+                closePlayer();
+                if (same) return;
+                const container = document.createElement('div');
+                container.className = 'sa-player';
+                const video = document.createElement('video');
+                video.controls = video.playsInline = true;
+                video.preload = 'metadata';
+                video.setAttribute('aria-label', item.title);
+                video.src = url + '&stream=1#t=0.5';
+                container.append(video);
+                card.append(container);
+                button.textContent = '영상 닫기';
+                button.setAttribute('aria-expanded', 'true');
+                active = {button, video, container};
+            };
+            const download = document.createElement('a');
+            download.className = 'shorts-button';
+            download.textContent = '↓ 다운로드';
+            download.href = url + '&download=1';
+            download.download = '';
+            actions.append(button, download);
+            card.append(info, actions);
+            return card;
+        }
+        async function load() {
+            if (panel.hidden || reload.disabled) return;
+            closePlayer();
+            reload.disabled = copy.disabled = open.hidden = link.hidden = true;
+            rows.replaceChildren();
+            get('count').textContent = '공유된 영상';
+            message.textContent = '목록을 불러오는 중입니다…';
+            try {
+                const response = await fetch('/DKEngine/shorts-archive.php', {
+                    method:'POST', cache:'no-store', headers:{'X-CSRF-Token':window.adminCsrf}
+                });
+                if (!response.ok) throw new Error();
+                const data = await response.json();
+                rows.replaceChildren(...data.items.map(row));
+                get('count').textContent = `공유된 영상 ${data.items.length}편 · 최신순`;
+                message.textContent = data.items.length ? '' : '아직 공유된 영상이 없습니다.';
+                link.value = open.href = location.origin + data.link;
+                copy.disabled = open.hidden = false;
+            } catch {
+                message.textContent = '보관함을 불러오지 못했습니다. 로그인 상태를 확인하고 새로고침해 주세요.';
+            } finally { reload.disabled = false; }
+        }
+        copy.onclick = async () => {
+            try {
+                await navigator.clipboard.writeText(link.value);
+                message.textContent = '보관함 링크를 복사했습니다.';
+            } catch {
+                link.hidden = false;
+                link.focus(); link.select();
+                message.textContent = '위 주소를 직접 복사해 주세요.';
+            }
+        };
+        reload.onclick = load;
+        document.getElementById('shorts-tab')?.addEventListener('hidden.bs.tab', closePlayer);
+        return selected => selected ? load() : closePlayer();
     }
     const list = document.getElementById('shorts-list');
     const status = document.getElementById('shorts-status');

@@ -12,6 +12,30 @@
         #shorts *, #shorts *::before, #shorts *::after { box-sizing:border-box; }
         #shorts-create .shorts-intro-toggle { display:flex; align-items:center; gap:10px; }
         #shorts-create input[type=checkbox] { width:20px; height:20px; flex:0 0 20px; margin:0; accent-color:var(--accent); }
+        #shorts-archive-panel { color:var(--ink); }
+        #shorts-archive-panel :is(.sa-share,.sa-actions,.sa-heading,article) { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+        #shorts-archive-panel .sa-share { padding:22px; background:#f1f6ff; border:1px solid #d7e5ff; border-radius:16px; }
+        #shorts-archive-panel :is(h3,h4,p) { margin:0; }
+        #shorts-archive-panel h3 { font-size:20px; font-weight:750; }
+        #shorts-archive-panel h4 { font-size:17px; font-weight:700; }
+        #shorts-archive-panel p { margin-top:6px; color:#53657d; font-size:14px; word-break:keep-all; }
+        #shorts-archive-panel .sa-heading { margin:24px 0 12px; justify-content:space-between; }
+        #shorts-archive-panel .sa-actions { margin-left:auto; }
+        #shorts-archive-panel a { text-decoration:none; }
+        #sa-link, #sa-message { width:100%; font-size:14px; color:#2254a2; }
+        #sa-message:empty { display:none; }
+        #shorts-archive-panel article { padding:16px 20px; border-radius:14px; margin-bottom:10px; border:1px solid #dce4ef; background:white; }
+        #shorts-archive-panel article strong { overflow-wrap:anywhere; }
+        #shorts-archive-panel article small { color:#146555; background:#dbf6ec; border-radius:6px; padding:3px 7px; margin-right:8px; }
+        #shorts-archive-panel video { display:block; margin:12px auto; width:min(100%,32vh); aspect-ratio:9/16; border-radius:12px; background:#111; }
+        #shorts-archive-panel .sa-player { width:100%; }
+        @media(max-width:650px){
+            #shorts .shorts-subtabs { gap:0; }
+            #shorts .shorts-subtabs button { padding:12px 5px; font-size:13px; flex:auto; white-space:nowrap; }
+            #shorts-archive-panel .sa-actions { width:100%; margin-top:5px; gap:6px; }
+            #shorts-archive-panel .sa-actions .shorts-button { flex:auto; padding-inline:7px; text-align:center; }
+            #shorts-archive-panel :is(.sa-share,article) { padding:14px; }
+        }
         .shorts-subtabs { display:flex; gap:8px; border-bottom:1px solid #dce4ef; margin-bottom:24px; }
         .shorts-subtabs button { padding:14px 22px; border:0; border-bottom:3px solid transparent; border-radius:0; box-shadow:none; background:transparent; color:var(--muted); font:inherit; cursor:pointer; }
         .shorts-subtabs button[aria-selected="true"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:700; }
@@ -243,9 +267,25 @@
         <button id="shorts-create-tab" type="button" role="tab" aria-selected="true" aria-controls="shorts-create-panel">제작하기</button>
         <button id="shorts-completed-tab" type="button" role="tab" aria-selected="false" aria-controls="shorts-completed-panel" tabindex="-1">완성된 쇼츠보기</button>
         <?php if (admin_has_automation_role()): ?>
+        <button id="shorts-archive-tab" type="button" role="tab" aria-selected="false" aria-controls="shorts-archive-panel" tabindex="-1">보관함</button>
         <button id="shorts-automation-tab" type="button" role="tab" aria-selected="false" aria-controls="shorts-automation-panel" tabindex="-1">자동화</button>
         <?php endif; ?>
     </div>
+    <?php if (admin_has_automation_role()): ?>
+    <section id="shorts-archive-panel" role="tabpanel" aria-labelledby="shorts-archive-tab" hidden>
+        <div class="sa-share">
+            <div><h3>말씀 쇼츠 보관함</h3><p>링크가 있는 누구나 로그인 없이 영상을 보고 다운로드할 수 있습니다.</p></div>
+            <div class="sa-actions">
+                <button class="shorts-button primary" type="button" id="sa-copy" disabled><i class="bi bi-link-45deg" aria-hidden="true"></i> 공유 링크 복사</button>
+                <a class="shorts-button" id="sa-open" target="_blank" rel="noopener noreferrer" hidden>새 창에서 열기 ↗</a>
+            </div>
+            <input id="sa-link" aria-label="공유 링크" readonly hidden>
+            <span role="status" id="sa-message"></span>
+        </div>
+        <div class="sa-heading"><h4 id="sa-count">공유된 영상</h4><button class="shorts-button" type="button" id="sa-refresh">새로고침</button></div>
+        <div id="sa-list"></div>
+    </section>
+    <?php endif; ?>
     <dialog id="shorts-video-dialog" aria-labelledby="shorts-video-heading" style="width:min(680px,92vw);max-height:85vh;border:0;border-radius:18px;padding:24px">
         <div class="shorts-photo-header"><h4 id="shorts-video-heading">순천더교회 최신 영상 최대 30개</h4><button id="shorts-video-close" type="button" class="shorts-button">닫기</button></div>
         <p id="shorts-video-status" role="status" class="shorts-muted"></p>

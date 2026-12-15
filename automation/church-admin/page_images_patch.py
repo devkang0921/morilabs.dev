@@ -114,4 +114,4 @@ def add_gallery_tab(admin):
     return (admin.replace(tab, '<button class="nav-link" id="gallery-tab" data-bs-toggle="tab" '
                           'data-bs-target="#gallery" type="button" role="tab">갤러리 사진</button></li>\n'
                           '<li class="nav-item" role="presentation">' + tab)
-            .replace(pane, gallery + '\n' + pane).replace('?v=hero1"', '?v=gallery-tabs2"'))
+            .replace(pane, gallery + '\n' + pane).replace('?v=hero1"', '?v=gallery-tabs4"'))

@@ -52,7 +52,11 @@ with tempfile.TemporaryDirectory(prefix='admin-check-', dir=ROOT) as temp:
     assert ajax.index('admin_require_csrf();') < ajax.index("case 'insert':")
     assert 'SELECT content, notice, notice_content FROM data WHERE uid = :uid' in ajax
     assert '${p.request_url}' not in admin and '${src}' not in admin
-    assert admin.count('adminEscape(p.request_url)') == 2
+    assert 'id="admin-stats"' in admin and 'monthlyChartInstance' not in admin
+    assert 'admin_visitor_stats($db' in ajax and 'admin-stats.php' in ajax
+    stats_js = (output / 'DKEngine/admin-stats.js').read_text()
+    assert 'innerHTML' not in stats_js and 'textContent' in stats_js
+    assert all((output / 'DKEngine' / ('admin-stats.' + ext)).is_file() for ext in ('php', 'css'))
     assert "pathinfo($file['name']" not in ajax
     altered = temp / 'altered.php'
     altered.write_text((ROOT / 'inspection/admin.php').read_text() + '\n')

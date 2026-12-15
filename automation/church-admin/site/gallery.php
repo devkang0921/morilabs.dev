@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lightgallery@2.8.2/css/lg-rotate.css">
 
 <style>
+	.gallery #lightgallery.portfolioContainer { visibility: visible; }
 	.hero-agency{
 		min-height: 350px;
 	}

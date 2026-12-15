@@ -77,6 +77,26 @@ foreach (CHURCH_GALLERY_TAGS as $group => $tag) {
     check(page_images_document($three)['pages']['hero'] === $hero,'gallery independent');
 }
 
+$sort = page_images_document($two) + ['deletedGalleryTabs'=>[], 'notice'=>'Y', 'deleted'=>$request['deleted']];
+$sort['galleryTabs'] = array_reverse($sort['galleryTabs']);
+$sorted = page_images_merge($two, $sort, []);
+check(church_gallery_tabs($sorted['content']) === $sort['galleryTabs'], 'public gallery respects tab order');
+check(page_images_document($sorted)['pages']['interior'] === $sort['pages']['interior'], 'reordering tabs preserves photos');
+
+$sort['galleryTabs'][0]['hidden'] = true;
+$hidden = page_images_merge($two, $sort, []);
+check(church_gallery_tabs($hidden['content']) === array_slice($sort['galleryTabs'], 1), 'hidden tab omitted in public gallery');
+check(church_page_image_items($hidden['content'], 'interior') === [], 'hidden tab photos omitted');
+check(page_images_document($hidden)['galleryTabs'] === $sort['galleryTabs'], 'admin retains hidden tab');
+check(page_images_document($hidden)['pages']['interior'] === $sort['pages']['interior'], 'hidden photos retained');
+$show = page_images_document($hidden) + ['deletedGalleryTabs'=>[], 'notice'=>'Y','deleted'=>$request['deleted']];
+$show['galleryTabs'][0]['hidden'] = false;
+$visible = page_images_merge($hidden, $show, []);
+check(church_gallery_tabs($visible['content']) === church_gallery_tabs($sorted['content']), 'unhide in original order');
+check(count(church_page_image_items($visible['content'], 'interior')) === 2, 'unhide restores photos');
+$show['galleryTabs'][0]['hidden'] = 'false';
+check(church_validate_gallery_tabs($show['galleryTabs']) === null, 'reject nonboolean hidden');
+
 // Move a photo out of a tab, then delete the source tab and its remaining photo in one save.
 $newTab = 'g_' . str_repeat('f', 32);
 $edit = page_images_document($two);

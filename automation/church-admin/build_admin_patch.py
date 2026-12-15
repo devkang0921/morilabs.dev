@@ -136,6 +136,10 @@ def build(admin_path, ajax_path, output, background_dir=BACKGROUND_DIR):
     # Aspect ratios are informational, not upload warnings.
     ratio_warning = "${!isRecommended ? `<div class=\"ratio-warning small text-center\">⚠️ 4:5 비율이 아닙니다. 이미지가 작게 표시될 수 있습니다.</div>` : ''}"
     admin = admin.replace(ratio_warning, '')
+    admin = replace_once(admin, '<i class="bi bi-gear-fill me-2 text-muted"></i>순천더교회',
+                         '<span class="me-2" style="display:inline-block;width:44px;height:34px;vertical-align:middle;overflow:hidden">'
+                         '<img src="/assets/images/custom/thechurch-logo-v2.png" width="80" height="45" '
+                         'style="display:block;max-width:none;transform:translate(-19px,-5px)" alt=""></span>순천더교회')
     admin = replace_once(admin, "<?php $pw_data = json_encode($db->select(\"SELECT `sub_title` FROM `data`\"));?>",
         "<?php require __DIR__ . '/DKEngine/admin-auth.php'; admin_page_gate($db); ?>")
     start = admin.index('\t\t<script>')
@@ -234,8 +238,14 @@ include __DIR__ . '/DK.php';""")
     patch_spec.loader.exec_module(page_patch)
     admin = page_patch.patch_admin(admin)
     ajax = page_patch.patch_ajax(ajax)
+    stats_spec = importlib.util.spec_from_file_location('stats_patch', BASE / 'stats_patch.py')
+    stats = importlib.util.module_from_spec(stats_spec)
+    stats_spec.loader.exec_module(stats)
+    admin, ajax = stats.patch(admin, ajax)
     output.mkdir(parents=True)
     (output / 'DKEngine').mkdir()
+    for asset in stats.ASSETS:
+        shutil.copyfile(asset, output / 'DKEngine' / asset.name)
     (output / 'admin.php').write_text(admin)
     (output / 'DKEngine/ajax.php').write_text(ajax)
     for source in (BASE / 'web').iterdir():

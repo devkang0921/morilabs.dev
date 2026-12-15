@@ -104,7 +104,7 @@ function app(role = true) {
     assert.match(ui.get('shorts-automation-message').textContent,/권한/);
     ui.state.error=401; await ui.get('shorts-automation-refresh').fire('click');
     assert.match(ui.get('shorts-automation-message').textContent,/만료/);
-    // Exercise the actual generic subtab code for 3-tab keyboard navigation and role-safe restore.
+    // Exercise the actual generic subtab code for 4-tab keyboard navigation and role-safe restore.
     const main=fs.readFileSync('web/shorts-admin.js','utf8');
     const tabsCode=main.slice(0,main.indexOf('    const list ='))+'})();';
     for (const automation of [true,false]) {
@@ -119,11 +119,13 @@ function app(role = true) {
             await get('shorts-create-tab').fire('keydown',{key:'End'});
             assert.equal(get('shorts-automation-panel').hidden,false);
             await get('shorts-automation-tab').fire('keydown',{key:'ArrowLeft'});
+            assert.equal(get('shorts-archive-panel').hidden,false);
+            await get('shorts-archive-tab').fire('keydown',{key:'ArrowLeft'});
             assert.equal(get('shorts-completed-panel').hidden,false);
         }
     }
     const markup=fs.readFileSync('web/shorts-panel.html','utf8');
     assert.ok(markup.indexOf('id="shorts-automation-tab"')>markup.indexOf('id="shorts-completed-tab"'));
-    assert.match(markup,/<\?php if \(admin_has_automation_role\(\)\): \?>\s*<button id="shorts-automation-tab"/);
+    assert.match(markup,/<\?php if \(admin_has_automation_role\(\)\): \?>\s*<button id="shorts-archive-tab"/);
     console.log('PASS: automation role-safe tab/keyboard, readiness, settings/CSRF, preserve edits, errors, safe review links/history50 (DOM doubles; not browser proof)');
 })().catch(error=>{console.error(error);process.exitCode=1;});

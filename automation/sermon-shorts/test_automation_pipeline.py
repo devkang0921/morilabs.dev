@@ -315,6 +315,9 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(final['endingBackgroundIds'], [final['introBackgroundId']] * 3)
         self.assertEqual(final['introBackgroundId'], self.record['slideBackgroundId'])
         self.assertEqual(final['endingFontSizes'], [76, 76, 76])
+        from slide_timing import normalize_timing, timeline
+        items, _, _ = timeline(final['storyboardOrder'], final['endingTexts'], normalize_timing(final), 75)
+        self.assertEqual([item[2] for item in items[:-1]], ['fade'] * 4)
         self.assertIn('원본 말씀입니다.', Path(final['clip']['subtitles']).read_text())
         self.assertEqual((self.review / identity / 'preview.mp4').read_bytes(), b'verified rendered fixture')
         self.assertEqual(self.uploads, 0)

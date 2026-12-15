@@ -54,6 +54,7 @@ def automatic_design(record, result):
     return {'title': title[:100], 'sourcePublishedDate': published,
             'backgroundId': settings['backgroundId'], 'introEnabled': settings['introEnabled'],
             'introBackgroundId': background, 'endingEnabled': settings['endingEnabled'],
+            'transitionEffect': 'fade',
             'endingTitles': headings, 'endingTexts': texts,
             'endingFontSizes': [DEFAULT_ENDING_SIZE] * len(texts),
             'endingBackgroundIds': [background] * len(texts)}

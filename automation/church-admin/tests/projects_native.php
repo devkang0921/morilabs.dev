@@ -319,7 +319,9 @@ foreach (['1','2','3','4','5','6'] as $digit) {
 $videoDraft = $videoResult['draft'];
 check(array_column($videoDraft['analysisHistory'],'cloneFromJobId') === array_slice($videoSources,0,2)
     && $videoDraft['title']===$videoPost['title'] && $videoDraft['analysisUsed']===0,'canonical video only, two distinct free rounds, no overwritten title');
-[$out,,$queuedList] = $runLifecycle($restored,[],true,'full',$videoSession);
+// Match the editor's explicit project query, not the first directory in random ID order.
+[$out,,$queuedList] = $runLifecycle($restored,[],true,'full',$videoSession,['projectId'=>$videoDraft['projectId']]);
+check(($queuedList['currentJob']['id'] ?? null) === $videoDraft['id'], 'polling targets the restored clone');
 check(count($queuedList['currentJob']['restorePreview']['candidates'])===3 && $queuedList['currentJob']['candidates']===[], 'queued preview never becomes editable clone data');
 [$out,$again,$resumed] = $runLifecycle($restored,['action'=>'openProject','csrf'=>'abc','projectId'=>$videoDraft['projectId']]);
 check($resumed['draft']['analysisHistory']===$videoDraft['analysisHistory'] && $resumed['draft']['id']===$videoDraft['id'],'resume does not reimport or switch rounds');

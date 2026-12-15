@@ -398,6 +398,19 @@ class Worker:
             if record.get('delivery') == 'telegram':
                 rows[-1]['delivery'] = 'telegram'
         rows.sort(key=lambda row: (timestamp(row['completedAt']), row['id']))
+        # A shareable archive has no 50-item admin limit. Never publish a job
+        # before Telegram acknowledges the actual MP4, even if a link exists.
+        delivered = {r['id'] for r in self.ledger['records'].values()
+                     if r.get('delivery') == 'telegram' and r.get('status') == 'completed'
+                     and (r.get('videoReceipt') or {}).get('status') == 'sent'
+                     and re.fullmatch(r'a070feed[a-f0-9]{24}', r.get('id', ''))}
+        archive = [r['id'] for r in reversed(rows) if r['id'] in delivered]
+        try:
+            if archive != self.store.load('telegram-archive.json', None):
+                self.store.save('telegram-archive.json', archive, public=True)
+        except (OSError, ValueError):
+            # Reconcile on the next tick, without interrupting delivery.
+            print('telegram_archive_sync_failed')
         latest = rows[-50:]
         try:
             current = read_json(self.store.fd, 'history.json', 1024 * 1024)

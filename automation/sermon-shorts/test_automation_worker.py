@@ -374,6 +374,17 @@ class WorkerTests(unittest.TestCase):
         self.assertIn('/DKEngine/shorts-public.php?id=' + identity + '&key=', self.notify.call_args.args[0])
         row, = json.loads((self.root / 'history.json').read_text())
         self.assertEqual(row['delivery'], 'telegram')
+        archive = self.root / 'telegram-archive.json'
+        self.assertEqual(json.loads(archive.read_text()), [identity])
+        for i in range(55):
+            copy = dict(record, id='a070feed' + f'{i:024x}',
+                        completedAt=automation.iso(self.now + timedelta(minutes=i+1)))
+            self.worker.ledger['records'][str(i)] = copy
+        copy['videoReceipt'] = {'status': 'sending'}
+        self.worker.history()
+        self.assertEqual(json.loads(archive.read_text()),
+                         ['a070feed' + f'{i:024x}' for i in reversed(range(54))] + [identity])
+        self.assertEqual(len(json.loads((self.root / 'history.json').read_text())), 50)
         self.assertIsNone(row['youtubeVideoId'])
         self.assertIsNone(row['youtubeUrl'])
         self.assertTrue(row['reviewUrl'].endswith('action=video&id=' + identity))
